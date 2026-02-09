@@ -11,8 +11,8 @@
     "seed": "npx tsx src/scripts/seed.ts"
   },
   "dependencies": {
-    "@yourclaw/clawguard-rules": "file:../clawguard-rules",
-    "@yourclaw/clawguard-scanner": "file:../clawguard-scanner",
+    "@yourclaw/clawguard-rules": "^0.1.0",
+    "@yourclaw/clawguard-scanner": "^0.1.0",
     "@clerk/nextjs": "^6.37.3",
     "drizzle-kit": "^0.31.8",
     "drizzle-orm": "^0.45.1",
