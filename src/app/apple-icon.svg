@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180">
+  <rect width="180" height="180" rx="36" fill="#e8654a" />
+  <!-- Shield inner -->
+  <path d="M90 22 L155 52 L155 95 C155 130 128 160 90 172 C52 160 25 130 25 95 L25 52 Z" fill="#fff5f0" />
+  <!-- Crab inside shield -->
+  <!-- Left antenna -->
+  <path d="M76 69 Q65 50 56 42" stroke="#e8654a" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <!-- Right antenna -->
+  <path d="M104 69 Q115 50 124 42" stroke="#e8654a" stroke-width="7" stroke-linecap="round" fill="none"/>
+  <!-- Left claw -->
+  <ellipse cx="48" cy="96" rx="20" ry="14" transform="rotate(-25 48 96)" fill="#e8654a"/>
+  <!-- Right claw -->
+  <ellipse cx="132" cy="96" rx="20" ry="14" transform="rotate(25 132 96)" fill="#e8654a"/>
+  <!-- Main body -->
+  <circle cx="90" cy="96" r="34" fill="#e8654a"/>
+  <!-- Left foot -->
+  <rect x="73" y="127" width="11" height="20" rx="4" fill="#e8654a"/>
+  <!-- Right foot -->
+  <rect x="96" y="127" width="11" height="20" rx="4" fill="#e8654a"/>
+</svg>

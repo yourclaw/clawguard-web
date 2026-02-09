@@ -1,0 +1,903 @@
+import { eq, desc, and, sql } from "drizzle-orm";
+import { getDb } from "./db";
+import { skills, skillVersions, findings, scanQueue, users, comments } from "./schema";
+import type { ScanReport } from "@yourclaw/clawguard-scanner";
+import { decomposeSlug } from "./slug-utils";
+
+// ── Skills listing ──
+
+export async function listSkills() {
+	const db = getDb();
+	return db.select().from(skills).orderBy(desc(skills.updatedAt));
+}
+
+export async function listSkillsWithLatestScan() {
+	const db = getDb();
+	const allSkills = await db.select().from(skills).orderBy(desc(skills.updatedAt));
+
+	// For each skill, get the latest version with scan data
+	const result = await Promise.all(
+		allSkills.map(async (skill) => {
+			const versions = await db
+				.select()
+				.from(skillVersions)
+				.where(eq(skillVersions.skillId, skill.id))
+				.orderBy(desc(skillVersions.scannedAt))
+				.limit(1);
+
+			const latestVersion = versions[0] ?? null;
+			return {
+				...skill,
+				severityScore: latestVersion?.severityScore ?? null,
+				findingsCount: latestVersion?.findingsCount as Record<string, number> | null,
+				scanStatus: latestVersion?.scanStatus ?? null,
+			scannedAt: latestVersion?.scannedAt ?? null,
+			};
+		}),
+	);
+
+	return result;
+}
+
+// ── Single skill lookup ──
+
+export async function getSkillBySlug(slug: string) {
+	const db = getDb();
+	const result = await db
+		.select()
+		.from(skills)
+		.where(eq(skills.slug, slug))
+		.limit(1);
+	return result[0] ?? null;
+}
+
+/**
+ * Look up a skill by an unscoped slug (e.g. "search-xepv0").
+ * Used for backward compatibility when old-format URLs are accessed.
+ * Matches both:
+ *   - Scoped records like "author/search-xepv0" (suffix match)
+ *   - Unscoped records like "search-xepv0" (exact match, pre-migration)
+ * Returns the full skill if exactly one match is found, null otherwise.
+ */
+export async function getSkillByUnscopedSlug(unscopedSlug: string) {
+	const db = getDb();
+	const result = await db
+		.select()
+		.from(skills)
+		.where(
+			sql`${skills.slug} LIKE '%/' || ${unscopedSlug} OR ${skills.slug} = ${unscopedSlug}`,
+		)
+		.limit(2);
+	// Only return if exactly one match — ambiguous matches return null
+	return result.length === 1 ? result[0] : null;
+}
+
+// ── Skill with latest scan + findings ──
+
+export async function getSkillWithLatestScan(slug: string) {
+	const db = getDb();
+	const skill = await getSkillBySlug(slug);
+	if (!skill) return null;
+
+	const versions = await db
+		.select()
+		.from(skillVersions)
+		.where(eq(skillVersions.skillId, skill.id))
+		.orderBy(desc(skillVersions.scannedAt))
+		.limit(1);
+
+	const latestVersion = versions[0] ?? null;
+
+	let skillFindings: (typeof findings.$inferSelect)[] = [];
+	if (latestVersion) {
+		skillFindings = await db
+			.select()
+			.from(findings)
+			.where(eq(findings.skillVersionId, latestVersion.id));
+	}
+
+	return { skill, latestVersion, findings: skillFindings };
+}
+
+// ── Paginated scan history ──
+
+export async function getSkillScanHistory(
+	skillId: string,
+	page: number = 1,
+	pageSize: number = 10,
+) {
+	const db = getDb();
+	const offset = (page - 1) * pageSize;
+
+	const countResult = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(skillVersions)
+		.where(eq(skillVersions.skillId, skillId));
+
+	const totalCount = Number(countResult[0]?.count ?? 0);
+	const totalPages = Math.ceil(totalCount / pageSize);
+
+	const versions = await db
+		.select({
+			id: skillVersions.id,
+			version: skillVersions.version,
+			commitSha: skillVersions.commitSha,
+			scanStatus: skillVersions.scanStatus,
+			severityScore: skillVersions.severityScore,
+			findingsCount: skillVersions.findingsCount,
+			scanReport: skillVersions.scanReport,
+			scannedAt: skillVersions.scannedAt,
+			createdAt: skillVersions.createdAt,
+		})
+		.from(skillVersions)
+		.where(eq(skillVersions.skillId, skillId))
+		.orderBy(desc(skillVersions.scannedAt))
+		.limit(pageSize)
+		.offset(offset);
+
+	return {
+		versions,
+		pagination: {
+			page,
+			pageSize,
+			totalCount,
+			totalPages,
+			hasNext: page < totalPages,
+			hasPrev: page > 1,
+		},
+	};
+}
+
+// ── Dashboard stats ──
+
+export async function getDashboardStats() {
+	const db = getDb();
+
+	const allSkills = await db.select().from(skills);
+	const total = allSkills.length;
+
+	// Count by trust level
+	const byTrustLevel: Record<string, number> = {};
+	for (const s of allSkills) {
+		byTrustLevel[s.trustLevel] = (byTrustLevel[s.trustLevel] ?? 0) + 1;
+	}
+
+	// Get all latest versions for scan status counts
+	const allVersions = await db.select().from(skillVersions);
+
+	// Group by skillId, take latest
+	const latestBySkill = new Map<string, typeof allVersions[0]>();
+	for (const v of allVersions) {
+		const existing = latestBySkill.get(v.skillId);
+		if (!existing || (v.scannedAt && existing.scannedAt && v.scannedAt > existing.scannedAt)) {
+			latestBySkill.set(v.skillId, v);
+		}
+	}
+
+	const byScanStatus: Record<string, number> = {};
+	for (const v of latestBySkill.values()) {
+		byScanStatus[v.scanStatus] = (byScanStatus[v.scanStatus] ?? 0) + 1;
+	}
+
+	return { total, byTrustLevel, byScanStatus };
+}
+
+// ── Alias for check endpoint ──
+
+export async function getSkillCheckData(name: string) {
+	return getSkillWithLatestScan(name);
+}
+
+// ── Insert/update after scan ──
+
+export async function upsertSkillWithScanResults(
+	scanReport: ScanReport,
+	githubUrl?: string,
+	clawhubUrl?: string,
+	existingSkillId?: string,
+) {
+	const db = getDb();
+	const {
+		skill: skillMeta,
+		findings: scanFindings,
+		score,
+		status,
+	} = scanReport;
+
+	// Determine trust level from scan status
+	const trustLevel =
+		status === "failed" || status === "blocked"
+			? ("blocked" as const)
+			: status === "passed"
+				? ("scanned" as const)
+				: ("scanned" as const);
+
+	// Upsert skill — prefer existingSkillId (from queue job) over slug lookup
+	let existingSkill: Awaited<ReturnType<typeof getSkillBySlug>> | null = null;
+	if (existingSkillId) {
+		const rows = await db
+			.select()
+			.from(skills)
+			.where(eq(skills.id, existingSkillId))
+			.limit(1);
+		existingSkill = rows[0] ?? null;
+	}
+	if (!existingSkill) {
+		existingSkill = await getSkillBySlug(skillMeta.slug);
+	}
+	let skillId: string;
+
+	if (existingSkill) {
+		skillId = existingSkill.id;
+		await db
+			.update(skills)
+			.set({
+				name: skillMeta.name ?? existingSkill.name,
+				// Keep existing slug — the scanner may return a generic/conflicting slug
+				// (e.g. "search-x" when the URL-derived slug is "search-xepv0")
+				trustLevel,
+				latestVersion: skillMeta.version ?? "unknown",
+				description: skillMeta.description ?? existingSkill.description,
+				author: skillMeta.author ?? existingSkill.author,
+				githubUrl: githubUrl ?? existingSkill.githubUrl,
+				clawhubUrl: clawhubUrl ?? existingSkill.clawhubUrl,
+				updatedAt: new Date(),
+			})
+			.where(eq(skills.id, skillId));
+	} else {
+		const inserted = await db
+			.insert(skills)
+			.values({
+				slug: skillMeta.slug,
+				name: skillMeta.name,
+				description: skillMeta.description,
+				author: skillMeta.author,
+				githubUrl,
+				clawhubUrl,
+				trustLevel,
+				latestVersion: skillMeta.version ?? "unknown",
+			})
+			.returning({ id: skills.id });
+		skillId = inserted[0].id;
+	}
+
+	// Map scanner status to DB enum — scanner has "blocked" which DB doesn't
+	const dbScanStatus: "passed" | "warning" | "failed" | "error" =
+		status === "blocked" ? "failed" : (status as "passed" | "warning" | "failed" | "error");
+
+	// Insert skill version
+	const versionInsert = await db
+		.insert(skillVersions)
+		.values({
+			skillId,
+			version: skillMeta.version ?? "unknown",
+			scanStatus: dbScanStatus,
+			severityScore: score.total,
+			findingsCount: {
+				critical: score.critical,
+				high: score.high,
+				medium: score.medium,
+				low: score.low,
+				info: score.info,
+			},
+			scanReport: scanReport as unknown as Record<string, unknown>,
+			scannedAt: new Date(),
+		})
+		.returning({ id: skillVersions.id });
+
+	const versionId = versionInsert[0].id;
+
+	// Insert findings
+	if (scanFindings.length > 0) {
+		await db.insert(findings).values(
+			scanFindings.map((f) => ({
+				skillVersionId: versionId,
+				ruleId: f.id,
+				severity: f.severity as "critical" | "high" | "medium" | "low" | "info",
+				category: f.category,
+				message: f.message,
+				scanner: f.scanner,
+				evidence: f.evidence,
+				lineNumber: f.lineNumber,
+				filePath: f.filePath,
+			})),
+		);
+	}
+
+	return { skillId, versionId };
+}
+
+// ── Scan Queue ──
+
+/**
+ * Check if a skill has a pending or in-progress scan in the queue.
+ * Returns the queue status ("pending" | "processing") or null if not queued.
+ */
+export async function getSkillQueueStatus(
+	skillId: string,
+): Promise<{ status: "pending" | "processing"; reason: string; createdAt: Date } | null> {
+	const db = getDb();
+
+	const rows = await db
+		.select({
+			status: scanQueue.status,
+			reason: scanQueue.reason,
+			createdAt: scanQueue.createdAt,
+		})
+		.from(scanQueue)
+		.where(
+			and(
+				eq(scanQueue.skillId, skillId),
+				sql`${scanQueue.status} IN ('pending', 'processing')`,
+			),
+		)
+		.limit(1);
+
+	if (rows.length === 0) return null;
+
+	return {
+		status: rows[0].status as "pending" | "processing",
+		reason: rows[0].reason,
+		createdAt: rows[0].createdAt,
+	};
+}
+
+/**
+ * Enqueue a skill for re-scanning. Skips if already pending for same skill.
+ */
+export async function enqueueScan(
+	skillId: string,
+	url: string,
+	reason: "stale_rules" | "version_changed" | "manual" | "scheduled",
+) {
+	const db = getDb();
+
+	// Check if there's already a pending/processing job for this skill
+	const existing = await db
+		.select()
+		.from(scanQueue)
+		.where(
+			and(
+				eq(scanQueue.skillId, skillId),
+				sql`${scanQueue.status} IN ('pending', 'processing')`,
+			),
+		)
+		.limit(1);
+
+	if (existing.length > 0) {
+		return { queued: false, reason: "already_queued", id: existing[0].id };
+	}
+
+	const inserted = await db
+		.insert(scanQueue)
+		.values({ skillId, url, reason })
+		.returning({ id: scanQueue.id });
+
+	return { queued: true, id: inserted[0].id };
+}
+
+/**
+ * Create a placeholder skill from a URL if it doesn't exist, then enqueue it.
+ * Used by the scan page to queue new skills without running a synchronous scan.
+ *
+ * Returns { skillId, slug, queued, queueId }.
+ */
+export async function ensureSkillAndEnqueue(
+	url: string,
+	slug: string,
+	name: string,
+	author: string | null,
+	source: "github" | "clawhub",
+	createdBy?: string,
+) {
+	const db = getDb();
+
+	// Check if the skill already exists (scoped slug)
+	let existing = await getSkillBySlug(slug);
+
+	// If not found by scoped slug, check for old unscoped record
+	if (!existing) {
+		const { skillName } = decomposeSlug(slug);
+		const legacy = await getSkillByUnscopedSlug(skillName);
+		if (legacy) {
+			// Upgrade old slug → scoped format
+			await db
+				.update(skills)
+				.set({ slug, author: author ?? legacy.author })
+				.where(eq(skills.id, legacy.id));
+			existing = { ...legacy, slug } as typeof existing;
+		}
+	}
+
+	if (!existing) {
+		const inserted = await db
+			.insert(skills)
+			.values({
+				slug,
+				name,
+				author,
+				trustLevel: "unscanned",
+				githubUrl: source === "github" ? url : undefined,
+				clawhubUrl: source === "clawhub" ? url : undefined,
+				createdBy,
+			})
+			.returning({ id: skills.id });
+		existing = { id: inserted[0].id, slug } as typeof existing;
+	}
+
+	const result = await enqueueScan(existing!.id, url, "manual");
+
+	return {
+		skillId: existing!.id,
+		slug,
+		queued: result.queued,
+		queueId: result.id,
+	};
+}
+
+/**
+ * Claim the next pending scan job (atomic: sets status to processing).
+ * Jobs with higher priority (upvotes) are processed first.
+ */
+export async function claimNextScanJob() {
+	const db = getDb();
+
+	// Find highest-priority pending job with < 3 attempts
+	const pending = await db
+		.select()
+		.from(scanQueue)
+		.where(
+			and(
+				eq(scanQueue.status, "pending"),
+				sql`${scanQueue.attempts} < 3`,
+			),
+		)
+		.orderBy(desc(scanQueue.priority), scanQueue.createdAt)
+		.limit(1);
+
+	if (pending.length === 0) return null;
+
+	const job = pending[0];
+
+	// Claim it
+	await db
+		.update(scanQueue)
+		.set({
+			status: "processing",
+			startedAt: new Date(),
+			attempts: job.attempts + 1,
+		})
+		.where(
+			and(
+				eq(scanQueue.id, job.id),
+				eq(scanQueue.status, "pending"), // Optimistic lock
+			),
+		);
+
+	return job;
+}
+
+/**
+ * Claim up to `batchSize` pending scan jobs at once for parallel processing.
+ */
+export async function claimScanBatch(batchSize: number) {
+	const db = getDb();
+
+	const pending = await db
+		.select()
+		.from(scanQueue)
+		.where(
+			and(
+				eq(scanQueue.status, "pending"),
+				sql`${scanQueue.attempts} < 3`,
+			),
+		)
+		.orderBy(desc(scanQueue.priority), scanQueue.createdAt)
+		.limit(batchSize);
+
+	if (pending.length === 0) return [];
+
+	// Claim all of them
+	for (const job of pending) {
+		await db
+			.update(scanQueue)
+			.set({
+				status: "processing",
+				startedAt: new Date(),
+				attempts: job.attempts + 1,
+			})
+			.where(
+				and(
+					eq(scanQueue.id, job.id),
+					eq(scanQueue.status, "pending"),
+				),
+			);
+	}
+
+	return pending;
+}
+
+/**
+ * Look up a queue job by ID. Returns the job or null.
+ */
+export async function getQueueJob(jobId: string) {
+	const db = getDb();
+	const rows = await db
+		.select()
+		.from(scanQueue)
+		.where(eq(scanQueue.id, jobId))
+		.limit(1);
+	return rows[0] ?? null;
+}
+
+/**
+ * Mark a scan job as completed.
+ */
+export async function completeScanJob(jobId: string) {
+	const db = getDb();
+	await db
+		.update(scanQueue)
+		.set({ status: "completed", completedAt: new Date() })
+		.where(eq(scanQueue.id, jobId));
+}
+
+/**
+ * Mark a scan job as failed (will retry if attempts < 3).
+ */
+export async function failScanJob(jobId: string, error: string) {
+	const db = getDb();
+	const jobs = await db
+		.select()
+		.from(scanQueue)
+		.where(eq(scanQueue.id, jobId))
+		.limit(1);
+
+	const job = jobs[0];
+	const newStatus = job && job.attempts >= 3 ? "failed" : "pending";
+
+	await db
+		.update(scanQueue)
+		.set({
+			status: newStatus as "pending" | "failed",
+			lastError: error,
+		})
+		.where(eq(scanQueue.id, jobId));
+}
+
+/**
+ * Find all skills with stale scans (rules count changed).
+ * Returns skills that have a scan URL and whose stored rulesChecked differs
+ * from the current count.
+ */
+export async function findStaleSkills(currentRulesCount: number) {
+	const db = getDb();
+	const allSkills = await db.select().from(skills);
+
+	const stale: Array<{
+		skillId: string;
+		slug: string;
+		url: string;
+		storedRulesCount: number | null;
+	}> = [];
+
+	for (const skill of allSkills) {
+		const url = skill.clawhubUrl ?? skill.githubUrl;
+		if (!url) continue;
+
+		// Get latest version's scan report
+		const versions = await db
+			.select()
+			.from(skillVersions)
+			.where(eq(skillVersions.skillId, skill.id))
+			.orderBy(desc(skillVersions.scannedAt))
+			.limit(1);
+
+		const latestVersion = versions[0];
+		if (!latestVersion?.scanReport) continue;
+
+		const report = latestVersion.scanReport as Record<string, unknown>;
+		const storedRulesCount = report.rulesChecked as number | undefined;
+
+		if (storedRulesCount == null || storedRulesCount !== currentRulesCount) {
+			stale.push({
+				skillId: skill.id,
+				slug: skill.slug,
+				url,
+				storedRulesCount: storedRulesCount ?? null,
+			});
+		}
+	}
+
+	return stale;
+}
+
+/**
+ * Upvote a queued scan job to increase its priority.
+ */
+export async function upvoteScanJob(jobId: string) {
+	const db = getDb();
+	await db
+		.update(scanQueue)
+		.set({
+			priority: sql`${scanQueue.priority} + 1`,
+		})
+		.where(
+			and(
+				eq(scanQueue.id, jobId),
+				eq(scanQueue.status, "pending"),
+			),
+		);
+
+	// Return updated job
+	const updated = await db
+		.select()
+		.from(scanQueue)
+		.where(eq(scanQueue.id, jobId))
+		.limit(1);
+
+	return updated[0] ?? null;
+}
+
+/**
+ * Get queue stats for dashboard.
+ */
+export async function getQueueStats() {
+	const db = getDb();
+	const all = await db.select().from(scanQueue);
+
+	const byStatus: Record<string, number> = {};
+	for (const job of all) {
+		byStatus[job.status] = (byStatus[job.status] ?? 0) + 1;
+	}
+
+	return {
+		total: all.length,
+		pending: byStatus.pending ?? 0,
+		processing: byStatus.processing ?? 0,
+		completed: byStatus.completed ?? 0,
+		failed: byStatus.failed ?? 0,
+	};
+}
+
+// ── Star a skill ──
+
+/**
+ * Increment a skill's star count by 1. Returns updated skill.
+ */
+export async function starSkill(skillId: string) {
+	const db = getDb();
+	await db
+		.update(skills)
+		.set({
+			stars: sql`${skills.stars} + 1`,
+		})
+		.where(eq(skills.id, skillId));
+
+	// Return updated skill
+	const updated = await db
+		.select()
+		.from(skills)
+		.where(eq(skills.id, skillId))
+		.limit(1);
+
+	return updated[0] ?? null;
+}
+
+// ── Users ──
+
+/**
+ * Look up a user by their Clerk ID. Returns the user or null.
+ */
+export async function getUserByClerkId(clerkId: string) {
+	const db = getDb();
+	const result = await db
+		.select()
+		.from(users)
+		.where(eq(users.clerkId, clerkId))
+		.limit(1);
+	return result[0] ?? null;
+}
+
+/**
+ * Create or update a user record.
+ * On conflict (same clerkId), updates name/email but NOT role
+ * (unless explicitly provided).
+ */
+export async function upsertUser(
+	clerkId: string,
+	email?: string,
+	name?: string,
+	role?: "admin" | "user",
+) {
+	const db = getDb();
+
+	const existing = await getUserByClerkId(clerkId);
+
+	if (existing) {
+		// Update mutable fields — don't overwrite role unless explicitly provided
+		await db
+			.update(users)
+			.set({
+				...(email !== undefined ? { email } : {}),
+				...(name !== undefined ? { name } : {}),
+				...(role !== undefined ? { role } : {}),
+				updatedAt: new Date(),
+			})
+			.where(eq(users.id, existing.id));
+		return { ...existing, email: email ?? existing.email, name: name ?? existing.name };
+	}
+
+	const inserted = await db
+		.insert(users)
+		.values({
+			clerkId,
+			email,
+			name,
+			role: role ?? "user",
+		})
+		.returning();
+
+	return inserted[0];
+}
+
+// ── Admin actions ──
+
+/**
+ * Update a skill's trust level (admin action).
+ */
+export async function updateSkillTrustLevel(
+	skillId: string,
+	newTrustLevel: "verified" | "scanned" | "unscanned" | "blocked",
+) {
+	const db = getDb();
+	await db
+		.update(skills)
+		.set({ trustLevel: newTrustLevel, updatedAt: new Date() })
+		.where(eq(skills.id, skillId));
+
+	const updated = await db
+		.select()
+		.from(skills)
+		.where(eq(skills.id, skillId))
+		.limit(1);
+
+	return updated[0] ?? null;
+}
+
+// ── Comments ──
+
+export async function getSkillComments(
+	skillId: string,
+	page: number = 1,
+	pageSize: number = 10,
+) {
+	const db = getDb();
+	const offset = (page - 1) * pageSize;
+
+	// Only count and fetch top-level comments (parentId IS NULL)
+	const countResult = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(comments)
+		.where(and(eq(comments.skillId, skillId), sql`${comments.parentId} IS NULL`));
+
+	const totalCount = Number(countResult[0]?.count ?? 0);
+	const totalPages = Math.ceil(totalCount / pageSize);
+
+	const rows = await db
+		.select()
+		.from(comments)
+		.where(and(eq(comments.skillId, skillId), sql`${comments.parentId} IS NULL`))
+		.orderBy(desc(comments.createdAt))
+		.limit(pageSize)
+		.offset(offset);
+
+	return {
+		comments: rows,
+		pagination: {
+			page,
+			pageSize,
+			totalCount,
+			totalPages,
+			hasNext: page < totalPages,
+			hasPrev: page > 1,
+		},
+	};
+}
+
+/**
+ * Get all replies for a given parent comment, ordered oldest-first.
+ */
+export async function getCommentReplies(parentId: string) {
+	const db = getDb();
+	return db
+		.select()
+		.from(comments)
+		.where(eq(comments.parentId, parentId))
+		.orderBy(comments.createdAt);
+}
+
+export async function createComment(
+	skillId: string,
+	userId: string,
+	userName: string | null,
+	body: string,
+	parentId?: string,
+) {
+	const db = getDb();
+
+	// If this is a reply, validate the parent
+	if (parentId) {
+		const parentRows = await db
+			.select()
+			.from(comments)
+			.where(eq(comments.id, parentId))
+			.limit(1);
+		const parent = parentRows[0];
+		if (!parent) throw new Error("Parent comment not found");
+		if (parent.skillId !== skillId) throw new Error("Parent comment belongs to a different skill");
+		if (parent.parentId) throw new Error("Cannot reply to a reply (only 1 level of nesting)");
+
+		// Increment parent's reply count
+		await db
+			.update(comments)
+			.set({ replyCount: sql`${comments.replyCount} + 1` })
+			.where(eq(comments.id, parentId));
+	}
+
+	const inserted = await db
+		.insert(comments)
+		.values({ skillId, userId, userName, body, parentId: parentId ?? null })
+		.returning();
+	return inserted[0];
+}
+
+export async function deleteComment(
+	commentId: string,
+	userId: string,
+	isAdmin: boolean,
+) {
+	const db = getDb();
+
+	const rows = await db
+		.select()
+		.from(comments)
+		.where(eq(comments.id, commentId))
+		.limit(1);
+
+	const comment = rows[0];
+	if (!comment) return null;
+
+	if (comment.userId !== userId && !isAdmin) {
+		return { error: "Not authorized to delete this comment" };
+	}
+
+	// If deleting a reply, decrement parent's replyCount
+	if (comment.parentId) {
+		await db
+			.update(comments)
+			.set({ replyCount: sql`GREATEST(${comments.replyCount} - 1, 0)` })
+			.where(eq(comments.id, comment.parentId));
+	}
+
+	// If deleting a top-level comment, also delete all its replies
+	if (!comment.parentId) {
+		await db.delete(comments).where(eq(comments.parentId, commentId));
+	}
+
+	await db.delete(comments).where(eq(comments.id, commentId));
+	return { deleted: true };
+}
+
+// ── User search (for @mentions) ──
+
+/**
+ * Search users by name (case-insensitive). Returns up to `limit` matches.
+ */
+export async function searchUsers(query: string, limit: number = 5) {
+	const db = getDb();
+	return db
+		.select({ clerkId: users.clerkId, name: users.name })
+		.from(users)
+		.where(sql`${users.name} ILIKE ${'%' + query + '%'}`)
+		.limit(limit);
+}

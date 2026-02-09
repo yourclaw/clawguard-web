@@ -1,0 +1,25 @@
+# ClawGuard Ban List
+# ==================
+# Skills matching any rule below are rejected when submitted for scanning.
+# Anyone can submit a PR to add entries. Maintainers review and merge.
+#
+# Three matching strategies (a skill is banned if ANY rule matches):
+#
+#   urls:    Exact URL match
+#   authors: Block all skills by a specific author
+#   slugs:   Glob pattern match on the "author/skill" slug
+#            Supports * (any chars) and ? (single char)
+
+# Block by exact URL
+urls: []
+  # - https://github.com/evil-org/malware-skill
+  # - https://clawhub.ai/bad-actor/crypto-miner
+
+# Block by author (all their skills are rejected)
+authors: []
+  # - known-bad-actor
+
+# Block by slug pattern (glob-style)
+slugs: []
+  # - "*/crypto-miner-*"
+  # - "*/backdoor-?"

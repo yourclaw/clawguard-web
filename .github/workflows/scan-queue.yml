@@ -1,0 +1,158 @@
+# ClawGuard Scan Queue Processor
+#
+# A SINGLE GitHub Actions runner that processes the ENTIRE scan queue.
+# The worker is a pure API client — it talks to the ClawGuard instance
+# via CLAWGUARD_URL, claims jobs, scans locally, and POSTs results back.
+# No direct database access from the worker.
+#
+# Architecture:
+#   1. Vercel Cron (nightly at 02:00) → detects stale skills, enqueues them
+#   2. This workflow (nightly at 02:15) → claims jobs via API, scans locally,
+#      reports results back via API. All comms go through CLAWGUARD_URL.
+#
+# Security:
+#   - Worker authenticates via WORKER_API_KEY (Bearer token)
+#   - No DATABASE_URL needed — worker only talks to the API
+#   - Gitleaks binary verified via SHA256 checksum
+#   - Concurrency lock prevents overlapping runs
+#   - 30 min timeout caps costs
+#
+# Cost:
+#   - ubuntu-latest: free for public repos, ~$0.008/min for private
+#   - 30 min timeout × nightly = max ~$7.20/month (private repo worst case)
+#   - Typically finishes in 5-10 min for ~50 skills
+
+name: Scan Queue
+
+on:
+  schedule:
+    # Run 15 min after Vercel cron (which enqueues stale skills at 02:00)
+    - cron: "15 2 * * *"
+
+  workflow_dispatch:
+    inputs:
+      batch_size:
+        description: "Max skills to scan in parallel per batch"
+        required: false
+        default: "10"
+      clawguard_url:
+        description: "ClawGuard instance URL (default: from secret)"
+        required: false
+
+# Only one scan run at a time — cancel stale runs
+concurrency:
+  group: scan-queue
+  cancel-in-progress: true
+
+env:
+  # Worker talks to the ClawGuard API — no direct DB access
+  CLAWGUARD_URL: ${{ github.event.inputs.clawguard_url || secrets.CLAWGUARD_URL }}
+  WORKER_API_KEY: ${{ secrets.WORKER_API_KEY }}
+  SCAN_BATCH_SIZE: ${{ github.event.inputs.batch_size || '10' }}
+
+jobs:
+  scan:
+    name: Process scan queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout clawguard-web
+        uses: actions/checkout@v4
+        with:
+          path: clawguard-web
+
+      - name: Checkout clawguard-scanner
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/clawguard-scanner
+          path: clawguard-scanner
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Checkout clawguard-rules
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/clawguard-rules
+          path: clawguard-rules
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Python (for semgrep)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # ── Install scanner tools (with integrity checks) ──
+
+      - name: Install gitleaks (checksum verified)
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION="8.21.2"
+          GITLEAKS_URL="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_amd64.tar.gz"
+          GITLEAKS_CHECKSUMS_URL="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+
+          curl -sSfL "$GITLEAKS_URL" -o /tmp/gitleaks.tar.gz
+          curl -sSfL "$GITLEAKS_CHECKSUMS_URL" -o /tmp/checksums.txt
+
+          EXPECTED=$(grep "linux_amd64.tar.gz" /tmp/checksums.txt | awk '{print $1}')
+          ACTUAL=$(sha256sum /tmp/gitleaks.tar.gz | awk '{print $1}')
+
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "::error::Gitleaks checksum mismatch! Expected: $EXPECTED, Got: $ACTUAL"
+            exit 1
+          fi
+
+          tar xz -C /usr/local/bin gitleaks -f /tmp/gitleaks.tar.gz
+          rm /tmp/gitleaks.tar.gz /tmp/checksums.txt
+          echo "✓ gitleaks $(gitleaks version) — checksum verified"
+
+      - name: Install semgrep
+        run: |
+          pip install semgrep
+          echo "✓ semgrep $(semgrep --version)"
+
+      - name: Install snyk
+        if: ${{ secrets.SNYK_TOKEN != '' }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        run: |
+          npm install -g snyk
+          echo "✓ snyk $(snyk --version)"
+
+      # ── Build workspace dependencies ──
+
+      - name: Build clawguard-rules
+        working-directory: clawguard-rules
+        run: npm install && npm run build
+
+      - name: Build clawguard-scanner
+        working-directory: clawguard-scanner
+        run: npm install && npm run build
+
+      - name: Install clawguard-web dependencies
+        working-directory: clawguard-web
+        run: npm install
+
+      # ── Process the entire queue via API ──
+
+      - name: Process scan queue
+        working-directory: clawguard-web
+        env:
+          SCAN_SINGLE_CYCLE: "true"
+        run: |
+          echo "Connecting to: $CLAWGUARD_URL"
+          npx tsx src/scripts/scan-worker.ts
+
+      - name: Job Summary
+        if: always()
+        run: |
+          echo "## Scan Queue Run" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Instance:** \`$CLAWGUARD_URL\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Batch size:** $SCAN_BATCH_SIZE parallel" >> $GITHUB_STEP_SUMMARY
+          echo "- **Completed at:** $(date -u '+%Y-%m-%d %H:%M UTC')" >> $GITHUB_STEP_SUMMARY
+          echo "- **Trigger:** ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY

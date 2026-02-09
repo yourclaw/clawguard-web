@@ -1,0 +1,23 @@
+# ClawGuard Skill Registry
+# ========================
+# Default skills imported when running `make seed`.
+# Anyone can submit a PR to add a skill here.
+#
+# Format:
+#   - url: ClawHub or GitHub URL (required)
+#     name: Display name (optional — auto-fetched from ClawHub if omitted)
+#
+# After merging, skills are queued for scanning on the next seed run.
+# They appear on the platform once a worker processes the scan.
+
+skills:
+  - url: https://clawhub.ai/thiagoruss0/search-xepv0
+    name: "Search X / Twitter"
+  - url: https://clawhub.ai/orlyjamie/wed
+    name: "What would Elon do"
+  - url: https://clawhub.ai/solitaire2015/event-watcher
+    name: "Event-Watcher"
+  - url: https://clawhub.ai/byungkyu/todoist-api
+    name: "Todoist"
+  - url: https://clawhub.ai/lxgicstudios/backup-script-gen
+    name: "Backup Script Generator"
