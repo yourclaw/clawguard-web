@@ -80,7 +80,7 @@ async function Nav() {
         </div>
         <div className="flex items-center gap-3 text-sm">
           <a
-            href="https://github.com/clawguard"
+            href="https://github.com/yourclaw/clawguard"
             target="_blank"
             rel="noopener noreferrer"
             className="px-4 py-1.5 rounded-full border border-[#e8654a] text-[#e8654a] font-medium hover:bg-[#e8654a] hover:text-white transition-colors"
@@ -121,7 +121,7 @@ function Footer() {
         <p>
           ClawGuard is open source.{" "}
           <a
-            href="https://github.com/clawguard"
+            href="https://github.com/yourclaw/clawguard"
             target="_blank"
             rel="noopener noreferrer"
             className="text-gray-500 hover:text-gray-900"
