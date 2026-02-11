@@ -524,19 +524,19 @@ export async function ensureSkillAndEnqueue(
  */
 export async function recoverStuckJobs(staleMinutes: number = 10): Promise<number> {
 	const db = getDb();
-	const cutoff = new Date(Date.now() - staleMinutes * 60 * 1000);
+	const cutoffISO = new Date(Date.now() - staleMinutes * 60 * 1000).toISOString();
 
 	// Reset stuck jobs with remaining attempts back to pending
 	const recovered = await db
 		.update(scanQueue)
 		.set({
 			status: "pending",
-			startedAt: null,
+			startedAt: sql`null`,
 		})
 		.where(
 			and(
 				eq(scanQueue.status, "processing"),
-				sql`${scanQueue.startedAt} < ${cutoff}`,
+				sql`${scanQueue.startedAt} < ${cutoffISO}::timestamptz`,
 				sql`${scanQueue.attempts} < 3`,
 			),
 		)
@@ -552,7 +552,7 @@ export async function recoverStuckJobs(staleMinutes: number = 10): Promise<numbe
 		.where(
 			and(
 				eq(scanQueue.status, "processing"),
-				sql`${scanQueue.startedAt} < ${cutoff}`,
+				sql`${scanQueue.startedAt} < ${cutoffISO}::timestamptz`,
 				sql`${scanQueue.attempts} >= 3`,
 			),
 		)
