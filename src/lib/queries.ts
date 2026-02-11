@@ -213,6 +213,162 @@ export async function getDashboardStats() {
 	return { total, byTrustLevel, byScanStatus };
 }
 
+// ── Leaderboard queries ──
+
+export interface LeaderboardSkill {
+	slug: string;
+	name: string;
+	author: string | null;
+	stars: number;
+	severityScore: number | null;
+	scanStatus: string | null;
+	totalFindings: number;
+	scannedAt: Date | null;
+}
+
+/**
+ * Top starred skills.
+ */
+export async function getTopStarredSkills(limit = 10): Promise<LeaderboardSkill[]> {
+	const db = getDb();
+	const rows = await db
+		.select({
+			slug: skills.slug,
+			name: skills.name,
+			author: skills.author,
+			stars: skills.stars,
+			severityScore: sql<number | null>`(
+				SELECT ${skillVersions.severityScore}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+			)`,
+			scanStatus: sql<string | null>`(
+				SELECT ${skillVersions.scanStatus}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+			)`,
+			totalFindings: sql<number>`coalesce((
+				SELECT cast(
+					coalesce((${skillVersions.findingsCount}->>'critical')::int, 0) +
+					coalesce((${skillVersions.findingsCount}->>'high')::int, 0) +
+					coalesce((${skillVersions.findingsCount}->>'medium')::int, 0) +
+					coalesce((${skillVersions.findingsCount}->>'low')::int, 0)
+				as int)
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+			), 0)`,
+			scannedAt: sql<Date | null>`(
+				SELECT ${skillVersions.scannedAt}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+			)`,
+		})
+		.from(skills)
+		.orderBy(desc(skills.stars), desc(skills.updatedAt))
+		.limit(limit);
+	return rows;
+}
+
+/**
+ * Most secure skills — passed scans with lowest severity scores, most recently scanned.
+ */
+export async function getMostSecureSkills(limit = 10): Promise<LeaderboardSkill[]> {
+	const db = getDb();
+	const rows = await db.execute<{
+		slug: string;
+		name: string;
+		author: string | null;
+		stars: number;
+		severity_score: number | null;
+		scan_status: string | null;
+		total_findings: number;
+		scanned_at: Date | null;
+	}>(sql`
+		SELECT
+			s.slug, s.name, s.author, s.stars,
+			lv.severity_score, lv.scan_status, lv.scanned_at,
+			coalesce(
+				(lv.findings_count->>'critical')::int, 0) +
+				coalesce((lv.findings_count->>'high')::int, 0) +
+				coalesce((lv.findings_count->>'medium')::int, 0) +
+				coalesce((lv.findings_count->>'low')::int, 0
+			) as total_findings
+		FROM skills s
+		JOIN LATERAL (
+			SELECT severity_score, scan_status, scanned_at, findings_count
+			FROM skill_versions
+			WHERE skill_id = s.id
+			ORDER BY scanned_at DESC
+			LIMIT 1
+		) lv ON true
+		WHERE lv.scan_status = 'passed'
+		ORDER BY lv.severity_score ASC, s.stars DESC
+		LIMIT ${limit}
+	`);
+	return rows.map((r) => ({
+		slug: r.slug,
+		name: r.name,
+		author: r.author,
+		stars: r.stars,
+		severityScore: r.severity_score,
+		scanStatus: r.scan_status,
+		totalFindings: r.total_findings,
+		scannedAt: r.scanned_at,
+	}));
+}
+
+/**
+ * Riskiest skills — highest severity scores, most findings.
+ */
+export async function getRiskiestSkills(limit = 10): Promise<LeaderboardSkill[]> {
+	const db = getDb();
+	const rows = await db.execute<{
+		slug: string;
+		name: string;
+		author: string | null;
+		stars: number;
+		severity_score: number | null;
+		scan_status: string | null;
+		total_findings: number;
+		scanned_at: Date | null;
+	}>(sql`
+		SELECT
+			s.slug, s.name, s.author, s.stars,
+			lv.severity_score, lv.scan_status, lv.scanned_at,
+			coalesce(
+				(lv.findings_count->>'critical')::int, 0) +
+				coalesce((lv.findings_count->>'high')::int, 0) +
+				coalesce((lv.findings_count->>'medium')::int, 0) +
+				coalesce((lv.findings_count->>'low')::int, 0
+			) as total_findings
+		FROM skills s
+		JOIN LATERAL (
+			SELECT severity_score, scan_status, scanned_at, findings_count
+			FROM skill_versions
+			WHERE skill_id = s.id
+			ORDER BY scanned_at DESC
+			LIMIT 1
+		) lv ON true
+		WHERE lv.scan_status IN ('warning', 'failed')
+		ORDER BY lv.severity_score DESC, total_findings DESC
+		LIMIT ${limit}
+	`);
+	return rows.map((r) => ({
+		slug: r.slug,
+		name: r.name,
+		author: r.author,
+		stars: r.stars,
+		severityScore: r.severity_score,
+		scanStatus: r.scan_status,
+		totalFindings: r.total_findings,
+		scannedAt: r.scanned_at,
+	}));
+}
+
 // ── Alias for check endpoint ──
 
 export async function getSkillCheckData(name: string) {

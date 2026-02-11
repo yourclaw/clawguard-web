@@ -57,10 +57,10 @@ async function Nav() {
               Skills
             </Link>
             <Link
-              href="/dashboard"
+              href="/leaderboard"
               className="hover:text-gray-900 transition-colors"
             >
-              Dashboard
+              Leaderboard
             </Link>
             <Link
               href="/scan"
