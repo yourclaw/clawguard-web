@@ -6,7 +6,6 @@ import {
 	completeScanJob,
 	failScanJob,
 	findStaleSkills,
-	findSkillsWithChangedCommits,
 	enqueueScan,
 	upsertSkillWithScanResults,
 	getQueueJob,
@@ -210,6 +209,8 @@ async function handleFail(body: {
 	return NextResponse.json({ ok: true });
 }
 
+export const maxDuration = 60; // Vercel Pro: allow up to 60s
+
 // ── stale ──
 
 async function handleStale() {
@@ -222,25 +223,13 @@ async function handleStale() {
 		if (result.queued) enqueued++;
 	}
 
-	// Also check for commit SHA changes on GitHub skills
-	let commitChangesFound = 0;
-	try {
-		const changed = await findSkillsWithChangedCommits();
-		for (const s of changed) {
-			const result = await enqueueScan(s.skillId, s.url, "version_changed");
-			if (result.queued) {
-				enqueued++;
-				commitChangesFound++;
-			}
-		}
-	} catch (err) {
-		console.error("[worker/stale] Commit SHA check failed:", err);
-	}
+	// NOTE: Commit SHA change detection is handled by the discover cron
+	// and nightly scan cron, NOT here — checking 7,000+ skills via GitHub
+	// API would exceed the serverless function timeout.
 
 	return NextResponse.json({
 		currentRules: rulesInfo.total,
 		staleFound: stale.length,
-		commitChangesFound,
 		enqueued,
 	});
 }

@@ -15,30 +15,57 @@ export async function listSkills() {
 
 export async function listSkillsWithLatestScan() {
 	const db = getDb();
-	const allSkills = await db.select().from(skills).orderBy(desc(skills.updatedAt));
 
-	// For each skill, get the latest version with scan data
-	const result = await Promise.all(
-		allSkills.map(async (skill) => {
-			const versions = await db
-				.select()
-				.from(skillVersions)
-				.where(eq(skillVersions.skillId, skill.id))
-				.orderBy(desc(skillVersions.scannedAt))
-				.limit(1);
+	// Single query with correlated subqueries — avoids N+1 problem
+	const rows = await db
+		.select({
+			id: skills.id,
+			slug: skills.slug,
+			name: skills.name,
+			author: skills.author,
+			description: skills.description,
+			trustLevel: skills.trustLevel,
+			latestVersion: skills.latestVersion,
+			githubUrl: skills.githubUrl,
+			clawhubUrl: skills.clawhubUrl,
+			stars: skills.stars,
+			lastCommitSha: skills.lastCommitSha,
+			createdBy: skills.createdBy,
+			createdAt: skills.createdAt,
+			updatedAt: skills.updatedAt,
+			severityScore: sql<number | null>`(
+				SELECT ${skillVersions.severityScore}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC
+				LIMIT 1
+			)`,
+			scanStatus: sql<string | null>`(
+				SELECT ${skillVersions.scanStatus}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC
+				LIMIT 1
+			)`,
+			findingsCount: sql<Record<string, number> | null>`(
+				SELECT ${skillVersions.findingsCount}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC
+				LIMIT 1
+			)`,
+			scannedAt: sql<Date | null>`(
+				SELECT ${skillVersions.scannedAt}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC
+				LIMIT 1
+			)`,
+		})
+		.from(skills)
+		.orderBy(desc(skills.updatedAt));
 
-			const latestVersion = versions[0] ?? null;
-			return {
-				...skill,
-				severityScore: latestVersion?.severityScore ?? null,
-				findingsCount: latestVersion?.findingsCount as Record<string, number> | null,
-				scanStatus: latestVersion?.scanStatus ?? null,
-			scannedAt: latestVersion?.scannedAt ?? null,
-			};
-		}),
-	);
-
-	return result;
+	return rows;
 }
 
 // ── Single skill lookup ──
@@ -155,30 +182,37 @@ export async function getSkillScanHistory(
 export async function getDashboardStats() {
 	const db = getDb();
 
-	const allSkills = await db.select().from(skills);
-	const total = allSkills.length;
+	// Count by trust level (single aggregation query)
+	const trustRows = await db
+		.select({
+			trustLevel: skills.trustLevel,
+			count: sql<number>`cast(count(*) as int)`,
+		})
+		.from(skills)
+		.groupBy(skills.trustLevel);
 
-	// Count by trust level
 	const byTrustLevel: Record<string, number> = {};
-	for (const s of allSkills) {
-		byTrustLevel[s.trustLevel] = (byTrustLevel[s.trustLevel] ?? 0) + 1;
+	let total = 0;
+	for (const row of trustRows) {
+		byTrustLevel[row.trustLevel] = row.count;
+		total += row.count;
 	}
 
-	// Get all latest versions for scan status counts
-	const allVersions = await db.select().from(skillVersions);
-
-	// Group by skillId, take latest
-	const latestBySkill = new Map<string, typeof allVersions[0]>();
-	for (const v of allVersions) {
-		const existing = latestBySkill.get(v.skillId);
-		if (!existing || (v.scannedAt && existing.scannedAt && v.scannedAt > existing.scannedAt)) {
-			latestBySkill.set(v.skillId, v);
-		}
-	}
+	// Count by latest scan status using a subquery for latest version per skill
+	const scanStatusRows = await db.execute<{ scan_status: string; count: number }>(sql`
+		SELECT latest.scan_status, cast(count(*) as int) as count
+		FROM (
+			SELECT DISTINCT ON (skill_id)
+				skill_id, scan_status
+			FROM skill_versions
+			ORDER BY skill_id, scanned_at DESC
+		) latest
+		GROUP BY latest.scan_status
+	`);
 
 	const byScanStatus: Record<string, number> = {};
-	for (const v of latestBySkill.values()) {
-		byScanStatus[v.scanStatus] = (byScanStatus[v.scanStatus] ?? 0) + 1;
+	for (const row of scanStatusRows) {
+		byScanStatus[row.scan_status] = row.count;
 	}
 
 	return { total, byTrustLevel, byScanStatus };
@@ -584,7 +618,30 @@ export async function failScanJob(jobId: string, error: string) {
  */
 export async function findStaleSkills(currentRulesCount: number) {
 	const db = getDb();
-	const allSkills = await db.select().from(skills);
+
+	// Single query: LEFT JOIN to get each skill's latest scan version.
+	// A skill is stale if:
+	//   - It has never been scanned (no version row)
+	//   - Its latest scan used a different rules count
+	// Skip blocked skills and skills without a scannable URL.
+	const rows = await db
+		.select({
+			skillId: skills.id,
+			slug: skills.slug,
+			githubUrl: skills.githubUrl,
+			clawhubUrl: skills.clawhubUrl,
+			trustLevel: skills.trustLevel,
+			// Subquery for the latest version's scan report
+			latestReport: sql<unknown>`(
+				SELECT ${skillVersions.scanReport}
+				FROM ${skillVersions}
+				WHERE ${skillVersions.skillId} = ${skills.id}
+				ORDER BY ${skillVersions.scannedAt} DESC
+				LIMIT 1
+			)`,
+		})
+		.from(skills)
+		.where(sql`${skills.trustLevel} != 'blocked'`);
 
 	const stale: Array<{
 		skillId: string;
@@ -593,44 +650,21 @@ export async function findStaleSkills(currentRulesCount: number) {
 		storedRulesCount: number | null;
 	}> = [];
 
-	for (const skill of allSkills) {
-		// Skip blocked skills — admin must unblock first
-		if (skill.trustLevel === "blocked") continue;
-
-		const url = skill.clawhubUrl ?? skill.githubUrl;
+	for (const row of rows) {
+		const url = row.clawhubUrl ?? row.githubUrl;
 		if (!url) continue;
 
-		// Get latest version's scan report
-		const versions = await db
-			.select()
-			.from(skillVersions)
-			.where(eq(skillVersions.skillId, skill.id))
-			.orderBy(desc(skillVersions.scannedAt))
-			.limit(1);
-
-		const latestVersion = versions[0];
-
-		// Never scanned → definitely stale
-		if (!latestVersion?.scanReport) {
-			stale.push({
-				skillId: skill.id,
-				slug: skill.slug,
-				url,
-				storedRulesCount: null,
-			});
+		// Never scanned → stale
+		if (!row.latestReport) {
+			stale.push({ skillId: row.skillId, slug: row.slug, url, storedRulesCount: null });
 			continue;
 		}
 
-		const report = latestVersion.scanReport as Record<string, unknown>;
+		const report = row.latestReport as Record<string, unknown>;
 		const storedRulesCount = report.rulesChecked as number | undefined;
 
 		if (storedRulesCount == null || storedRulesCount !== currentRulesCount) {
-			stale.push({
-				skillId: skill.id,
-				slug: skill.slug,
-				url,
-				storedRulesCount: storedRulesCount ?? null,
-			});
+			stale.push({ skillId: row.skillId, slug: row.slug, url, storedRulesCount: storedRulesCount ?? null });
 		}
 	}
 
@@ -749,15 +783,25 @@ export async function upvoteScanJob(jobId: string) {
  */
 export async function getQueueStats() {
 	const db = getDb();
-	const all = await db.select().from(scanQueue);
+
+	// Single aggregation query instead of loading all rows into memory
+	const rows = await db
+		.select({
+			status: scanQueue.status,
+			count: sql<number>`cast(count(*) as int)`,
+		})
+		.from(scanQueue)
+		.groupBy(scanQueue.status);
 
 	const byStatus: Record<string, number> = {};
-	for (const job of all) {
-		byStatus[job.status] = (byStatus[job.status] ?? 0) + 1;
+	let total = 0;
+	for (const row of rows) {
+		byStatus[row.status] = row.count;
+		total += row.count;
 	}
 
 	return {
-		total: all.length,
+		total,
 		pending: byStatus.pending ?? 0,
 		processing: byStatus.processing ?? 0,
 		completed: byStatus.completed ?? 0,

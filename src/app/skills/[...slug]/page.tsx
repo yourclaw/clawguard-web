@@ -14,7 +14,8 @@ import { getSkillWithLatestScan, getSkillScanHistory, getSkillQueueStatus, getSk
 import { getRulesInfo } from "@/lib/scanner-client";
 import { requireAuth } from "@/lib/auth";
 
-export const dynamic = "force-dynamic";
+// Revalidate every 30s — skill pages change infrequently but are viewed often
+export const revalidate = 30;
 
 export default async function SkillDetailPage({
 	params,

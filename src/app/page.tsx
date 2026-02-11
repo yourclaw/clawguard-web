@@ -2,7 +2,8 @@ import Link from "next/link";
 import { listSkillsWithLatestScan } from "@/lib/queries";
 import { SkillCard } from "@/components/skill-card";
 
-export const dynamic = "force-dynamic";
+// Revalidate every 60s — cached on Vercel CDN, refreshed in background
+export const revalidate = 60;
 
 export default async function Home() {
   const allSkills = await listSkillsWithLatestScan();

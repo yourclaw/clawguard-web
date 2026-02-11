@@ -1,6 +1,7 @@
 import { getDashboardStats } from "@/lib/queries";
 
-export const dynamic = "force-dynamic";
+// Revalidate every 60s — cached on Vercel CDN, refreshed in background
+export const revalidate = 60;
 
 export default async function DashboardPage() {
 	const { total, byTrustLevel, byScanStatus } = await getDashboardStats();
