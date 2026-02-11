@@ -127,11 +127,9 @@ export function SkillCard({
 						{totalFindings} finding
 						{totalFindings !== 1 ? "s" : ""}
 					</span>
-					{lastScannedAt && (
-						<span title={new Date(lastScannedAt).toLocaleString()}>
-							{timeAgo(lastScannedAt)}
-						</span>
-					)}
+					<span title={lastScannedAt ? new Date(lastScannedAt).toLocaleString() : undefined}>
+						{lastScannedAt ? timeAgo(lastScannedAt) : "Not scanned"}
+					</span>
 					{author && <span>{author}</span>}
 					{onStar && (
 						<StarButton
@@ -191,13 +189,16 @@ export function SkillCard({
 						<span>{author}</span>
 					</>
 				)}
-				{lastScannedAt && (
-					<>
-						<span className="mx-1">&middot;</span>
-						<span title={new Date(lastScannedAt).toLocaleString()}>
-							{timeAgo(lastScannedAt)}
-						</span>
-					</>
+			</div>
+
+			{/* Last scanned — always visible */}
+			<div className="mt-2 text-xs text-gray-400">
+				{lastScannedAt ? (
+					<span title={new Date(lastScannedAt).toLocaleString()}>
+						Scanned {timeAgo(lastScannedAt)}
+					</span>
+				) : (
+					<span>Not scanned yet</span>
 				)}
 			</div>
 		</Link>

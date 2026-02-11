@@ -33,8 +33,9 @@
  *              clawguard-worker
  */
 
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 
 // Load .env.local for local development
 const envPath = resolve(__dirname, "../../.env.local");
@@ -416,6 +417,41 @@ async function runCycle() {
 	}
 }
 
+// ── Version detection ──
+
+function cliVersion(cmd: string, args: string[]): string {
+	try {
+		return execFileSync(cmd, args, { timeout: 5_000, stdio: ["pipe", "pipe", "pipe"] })
+			.toString()
+			.trim()
+			.split("\n")[0];
+	} catch {
+		return "not installed";
+	}
+}
+
+function pkgVersion(pkgName: string): string {
+	try {
+		const pkgPath = join(__dirname, "../../node_modules", pkgName, "package.json");
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
+		return pkg.version ?? "unknown";
+	} catch {
+		return "not found";
+	}
+}
+
+function getToolVersions(): Array<{ name: string; version: string }> {
+	return [
+		{ name: "@yourclaw/clawguard-scanner", version: pkgVersion("@yourclaw/clawguard-scanner") },
+		{ name: "@yourclaw/clawguard-rules", version: pkgVersion("@yourclaw/clawguard-rules") },
+		{ name: "semgrep", version: cliVersion("semgrep", ["--version"]) },
+		{ name: "gitleaks", version: cliVersion("gitleaks", ["version"]) },
+		{ name: "mcp-scan", version: cliVersion("mcp-scan", ["--version"]) },
+		{ name: "npm", version: cliVersion("npm", ["--version"]) },
+		{ name: "node", version: process.version },
+	];
+}
+
 // ── Main ──
 
 async function main() {
@@ -427,6 +463,15 @@ async function main() {
 	console.log(`  Batch size: ${BATCH_SIZE} parallel scans`);
 	console.log(`  Mode:       ${SINGLE_CYCLE ? "single cycle (CI)" : "continuous"}`);
 	console.log(`  Rules:      ${getRulesInfo().total} patterns loaded`);
+	console.log("");
+
+	// Tool versions
+	console.log(`${BOLD}  Tool versions:${RESET}`);
+	for (const tool of getToolVersions()) {
+		const ok = tool.version !== "not installed" && tool.version !== "not found";
+		const icon = ok ? `${GREEN}✓${RESET}` : `${RED}✗${RESET}`;
+		console.log(`  ${icon} ${tool.name.padEnd(30)} ${DIM}${tool.version}${RESET}`);
+	}
 	console.log("");
 
 	// Verify connectivity to the ClawGuard instance
