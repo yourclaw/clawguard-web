@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
-import { skills, skillVersions } from "@/lib/schema";
+import { skills } from "@/lib/schema";
 import { desc, sql, eq, and } from "drizzle-orm";
 
 const PAGE_SIZE = 50;
@@ -88,19 +88,19 @@ export async function GET(request: NextRequest) {
 			case "severity":
 				// Need subquery for severity — use raw SQL
 				orderBy = sql`(
-					SELECT ${skillVersions.severityScore}
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."severity_score"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				) DESC NULLS LAST`;
 				break;
 			case "latest-scanned":
 				orderBy = sql`(
-					SELECT ${skillVersions.scannedAt}
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."scanned_at"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				) DESC NULLS LAST`;
 				break;
@@ -117,10 +117,10 @@ export async function GET(request: NextRequest) {
 						ELSE 4
 					END ASC,
 					COALESCE((
-						SELECT ${skillVersions.severityScore}
-						FROM ${skillVersions}
-						WHERE ${skillVersions.skillId} = ${skills.id}
-						ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+						SELECT sv."severity_score"
+						FROM "skill_versions" sv
+						WHERE sv."skill_id" = "skills"."id"
+						ORDER BY sv."scanned_at" DESC NULLS LAST
 						LIMIT 1
 					), 999) ASC`;
 				break;
@@ -131,6 +131,11 @@ export async function GET(request: NextRequest) {
 		const offset = (safePage - 1) * PAGE_SIZE;
 
 		// Fetch page of skills with latest scan data via correlated subqueries
+		// NOTE: We use raw table-qualified SQL strings ("skills"."id") instead of
+		// Drizzle column refs (${skills.id}) inside subqueries because Drizzle
+		// renders unqualified names — e.g. "skill_id" = "id" — and PostgreSQL
+		// resolves "id" to the subquery's own table (skill_versions.id), not the
+		// outer skills.id.
 		const rows = await db
 			.select({
 				id: skills.id,
@@ -144,31 +149,31 @@ export async function GET(request: NextRequest) {
 				stars: skills.stars,
 				createdAt: skills.createdAt,
 				severityScore: sql<number | null>`(
-					SELECT ${skillVersions.severityScore}
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."severity_score"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				)`,
 				scanStatus: sql<string | null>`(
-					SELECT ${skillVersions.scanStatus}
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."scan_status"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				)`,
 				findingsCount: sql<Record<string, number> | null>`(
-					SELECT ${skillVersions.findingsCount}
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."findings_count"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				)`,
 				scannedAt: sql<string | null>`(
-					SELECT ${skillVersions.scannedAt}::text
-					FROM ${skillVersions}
-					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+					SELECT sv."scanned_at"::text
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
 					LIMIT 1
 				)`,
 			})

@@ -11,7 +11,10 @@ import { parseGitHubUrl } from "./security";
 export async function listSkillsWithLatestScan() {
 	const db = getDb();
 
-	// Single query with correlated subqueries — avoids N+1 problem
+	// Single query with correlated subqueries — avoids N+1 problem.
+	// NOTE: We use raw table-qualified SQL ("skills"."id") inside subqueries
+	// because Drizzle's ${skills.id} renders unqualified "id", which PostgreSQL
+	// resolves to skill_versions.id inside the subquery scope.
 	const rows = await db
 		.select({
 			id: skills.id,
@@ -29,31 +32,31 @@ export async function listSkillsWithLatestScan() {
 			createdAt: skills.createdAt,
 			updatedAt: skills.updatedAt,
 			severityScore: sql<number | null>`(
-				SELECT ${skillVersions.severityScore}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+				SELECT sv."severity_score"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
 				LIMIT 1
 			)`,
 			scanStatus: sql<string | null>`(
-				SELECT ${skillVersions.scanStatus}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+				SELECT sv."scan_status"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
 				LIMIT 1
 			)`,
 			findingsCount: sql<Record<string, number> | null>`(
-				SELECT ${skillVersions.findingsCount}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+				SELECT sv."findings_count"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
 				LIMIT 1
 			)`,
 			scannedAt: sql<Date | null>`(
-				SELECT ${skillVersions.scannedAt}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+				SELECT sv."scanned_at"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
 				LIMIT 1
 			)`,
 		})
@@ -238,33 +241,33 @@ export async function getTopStarredSkills(limit = 10): Promise<LeaderboardSkill[
 			author: skills.author,
 			stars: skills.stars,
 			severityScore: sql<number | null>`(
-				SELECT ${skillVersions.severityScore}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
+				SELECT sv."severity_score"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST LIMIT 1
 			)`,
 			scanStatus: sql<string | null>`(
-				SELECT ${skillVersions.scanStatus}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
+				SELECT sv."scan_status"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST LIMIT 1
 			)`,
 			totalFindings: sql<number>`coalesce((
 				SELECT cast(
-					coalesce((${skillVersions.findingsCount}->>'critical')::int, 0) +
-					coalesce((${skillVersions.findingsCount}->>'high')::int, 0) +
-					coalesce((${skillVersions.findingsCount}->>'medium')::int, 0) +
-					coalesce((${skillVersions.findingsCount}->>'low')::int, 0)
+					coalesce((sv."findings_count"->>'critical')::int, 0) +
+					coalesce((sv."findings_count"->>'high')::int, 0) +
+					coalesce((sv."findings_count"->>'medium')::int, 0) +
+					coalesce((sv."findings_count"->>'low')::int, 0)
 				as int)
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST LIMIT 1
 			), 0)`,
 			scannedAt: sql<Date | null>`(
-				SELECT ${skillVersions.scannedAt}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
+				SELECT sv."scanned_at"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST LIMIT 1
 			)`,
 		})
 		.from(skills)
@@ -832,10 +835,10 @@ export async function findStaleSkills(currentRulesCount: number) {
 			trustLevel: skills.trustLevel,
 			// Subquery for the latest version's scan report
 			latestReport: sql<unknown>`(
-				SELECT ${skillVersions.scanReport}
-				FROM ${skillVersions}
-				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
+				SELECT sv."scan_report"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
 				LIMIT 1
 			)`,
 		})

@@ -242,28 +242,28 @@ export default async function LeaderboardPage() {
 				</div>
 			</div>
 
-			{/* Leaderboard tables — two-column layout like OpenRouter */}
+			{/* Leaderboard tables — two-column layout */}
 			<div className="grid md:grid-cols-2 gap-8 mb-10">
-				<LeaderboardTable
-					title="Most Popular"
-					subtitle="Top starred skills in the ecosystem"
-					skills={topStarred}
-					metric="stars"
-				/>
 				<LeaderboardTable
 					title="Most Secure"
 					subtitle="Cleanest skills with zero findings"
 					skills={mostSecure}
 					metric="secure"
 				/>
+				<LeaderboardTable
+					title="Highest Risk"
+					subtitle="Skills with the most security findings"
+					skills={riskiest}
+					metric="risk"
+				/>
 			</div>
 
-			{/* Riskiest — full width */}
+			{/* Most Popular — full width */}
 			<LeaderboardTable
-				title="Highest Risk"
-				subtitle="Skills with the most security findings"
-				skills={riskiest}
-				metric="risk"
+				title="Most Popular"
+				subtitle="Top starred skills in the ecosystem"
+				skills={topStarred}
+				metric="stars"
 			/>
 		</div>
 	);
