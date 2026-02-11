@@ -60,7 +60,7 @@ export default function SkillsPage() {
 	const [search, setSearch] = useState("");
 	const [searchInput, setSearchInput] = useState("");
 	const [trustFilter, setTrustFilter] = useState<TrustFilter>("all");
-	const [sort, setSort] = useState<SortOption>("highlighted");
+	const [sort, setSort] = useState<SortOption>("latest-scanned");
 	const [page, setPage] = useState(1);
 	const [view, setView] = useState<ViewMode>("cards");
 	const [starring, setStarring] = useState<Set<string>>(new Set());

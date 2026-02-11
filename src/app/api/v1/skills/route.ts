@@ -91,7 +91,7 @@ export async function GET(request: NextRequest) {
 					SELECT ${skillVersions.severityScore}
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				) DESC NULLS LAST`;
 				break;
@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
 					SELECT ${skillVersions.scannedAt}
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				) DESC NULLS LAST`;
 				break;
@@ -120,7 +120,7 @@ export async function GET(request: NextRequest) {
 						SELECT ${skillVersions.severityScore}
 						FROM ${skillVersions}
 						WHERE ${skillVersions.skillId} = ${skills.id}
-						ORDER BY ${skillVersions.scannedAt} DESC
+						ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 						LIMIT 1
 					), 999) ASC`;
 				break;
@@ -147,28 +147,28 @@ export async function GET(request: NextRequest) {
 					SELECT ${skillVersions.severityScore}
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				)`,
 				scanStatus: sql<string | null>`(
 					SELECT ${skillVersions.scanStatus}
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				)`,
 				findingsCount: sql<Record<string, number> | null>`(
 					SELECT ${skillVersions.findingsCount}
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				)`,
 				scannedAt: sql<string | null>`(
-					SELECT ${skillVersions.scannedAt}
+					SELECT ${skillVersions.scannedAt}::text
 					FROM ${skillVersions}
 					WHERE ${skillVersions.skillId} = ${skills.id}
-					ORDER BY ${skillVersions.scannedAt} DESC
+					ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 					LIMIT 1
 				)`,
 			})

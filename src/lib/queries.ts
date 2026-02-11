@@ -32,28 +32,28 @@ export async function listSkillsWithLatestScan() {
 				SELECT ${skillVersions.severityScore}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 				LIMIT 1
 			)`,
 			scanStatus: sql<string | null>`(
 				SELECT ${skillVersions.scanStatus}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 				LIMIT 1
 			)`,
 			findingsCount: sql<Record<string, number> | null>`(
 				SELECT ${skillVersions.findingsCount}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 				LIMIT 1
 			)`,
 			scannedAt: sql<Date | null>`(
 				SELECT ${skillVersions.scannedAt}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 				LIMIT 1
 			)`,
 		})
@@ -107,7 +107,7 @@ export async function getSkillWithLatestScan(slug: string) {
 		.select()
 		.from(skillVersions)
 		.where(eq(skillVersions.skillId, skill.id))
-		.orderBy(desc(skillVersions.scannedAt))
+		.orderBy(sql`${skillVersions.scannedAt} DESC NULLS LAST`)
 		.limit(1);
 
 	const latestVersion = versions[0] ?? null;
@@ -155,7 +155,7 @@ export async function getSkillScanHistory(
 		})
 		.from(skillVersions)
 		.where(eq(skillVersions.skillId, skillId))
-		.orderBy(desc(skillVersions.scannedAt))
+		.orderBy(sql`${skillVersions.scannedAt} DESC NULLS LAST`)
 		.limit(pageSize)
 		.offset(offset);
 
@@ -200,7 +200,7 @@ export async function getDashboardStats() {
 			SELECT DISTINCT ON (skill_id)
 				skill_id, scan_status
 			FROM skill_versions
-			ORDER BY skill_id, scanned_at DESC
+			ORDER BY skill_id, scanned_at DESC NULLS LAST
 		) latest
 		GROUP BY latest.scan_status
 	`);
@@ -241,13 +241,13 @@ export async function getTopStarredSkills(limit = 10): Promise<LeaderboardSkill[
 				SELECT ${skillVersions.severityScore}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
 			)`,
 			scanStatus: sql<string | null>`(
 				SELECT ${skillVersions.scanStatus}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
 			)`,
 			totalFindings: sql<number>`coalesce((
 				SELECT cast(
@@ -258,13 +258,13 @@ export async function getTopStarredSkills(limit = 10): Promise<LeaderboardSkill[
 				as int)
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
 			), 0)`,
 			scannedAt: sql<Date | null>`(
 				SELECT ${skillVersions.scannedAt}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC LIMIT 1
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST LIMIT 1
 			)`,
 		})
 		.from(skills)
@@ -302,7 +302,7 @@ export async function getMostSecureSkills(limit = 10): Promise<LeaderboardSkill[
 			SELECT severity_score, scan_status, scanned_at, findings_count
 			FROM skill_versions
 			WHERE skill_id = s.id
-			ORDER BY scanned_at DESC
+			ORDER BY scanned_at DESC NULLS LAST
 			LIMIT 1
 		) lv ON true
 		WHERE lv.scan_status = 'passed'
@@ -350,7 +350,7 @@ export async function getRiskiestSkills(limit = 10): Promise<LeaderboardSkill[]>
 			SELECT severity_score, scan_status, scanned_at, findings_count
 			FROM skill_versions
 			WHERE skill_id = s.id
-			ORDER BY scanned_at DESC
+			ORDER BY scanned_at DESC NULLS LAST
 			LIMIT 1
 		) lv ON true
 		WHERE lv.scan_status IN ('warning', 'failed')
@@ -835,7 +835,7 @@ export async function findStaleSkills(currentRulesCount: number) {
 				SELECT ${skillVersions.scanReport}
 				FROM ${skillVersions}
 				WHERE ${skillVersions.skillId} = ${skills.id}
-				ORDER BY ${skillVersions.scannedAt} DESC
+				ORDER BY ${skillVersions.scannedAt} DESC NULLS LAST
 				LIMIT 1
 			)`,
 		})
