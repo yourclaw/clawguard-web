@@ -6,6 +6,7 @@ import {
 	completeScanJob,
 	failScanJob,
 	findStaleSkills,
+	findSkillsWithChangedCommits,
 	enqueueScan,
 	upsertSkillWithScanResults,
 	getQueueJob,
@@ -99,7 +100,7 @@ function handlePing() {
 // ── claim ──
 
 async function handleClaim(body: { batchSize?: number }) {
-	const batchSize = Math.min(Math.max(body.batchSize ?? 10, 1), 50);
+	const batchSize = Math.min(Math.max(body.batchSize ?? 10, 1), 200);
 
 	const jobs = await claimScanBatch(batchSize);
 
@@ -121,8 +122,9 @@ async function handleComplete(body: {
 	scanReport?: ScanReport;
 	githubUrl?: string;
 	clawhubUrl?: string;
+	commitSha?: string;
 }) {
-	const { jobId, scanReport, githubUrl, clawhubUrl } = body;
+	const { jobId, scanReport, githubUrl, clawhubUrl, commitSha } = body;
 
 	if (!jobId || typeof jobId !== "string") {
 		return NextResponse.json(
@@ -164,6 +166,7 @@ async function handleComplete(body: {
 			githubUrl,
 			clawhubUrl,
 			existingSkillId,
+			commitSha,
 		);
 		skillId = result.skillId;
 		versionId = result.versionId;
@@ -219,9 +222,25 @@ async function handleStale() {
 		if (result.queued) enqueued++;
 	}
 
+	// Also check for commit SHA changes on GitHub skills
+	let commitChangesFound = 0;
+	try {
+		const changed = await findSkillsWithChangedCommits();
+		for (const s of changed) {
+			const result = await enqueueScan(s.skillId, s.url, "version_changed");
+			if (result.queued) {
+				enqueued++;
+				commitChangesFound++;
+			}
+		}
+	} catch (err) {
+		console.error("[worker/stale] Commit SHA check failed:", err);
+	}
+
 	return NextResponse.json({
 		currentRules: rulesInfo.total,
 		staleFound: stale.length,
+		commitChangesFound,
 		enqueued,
 	});
 }

@@ -63,6 +63,7 @@ import {
 	getRulesInfo,
 } from "../lib/scanner-client";
 import { composeSlug } from "../lib/slug-utils";
+import { getLatestCommitSha } from "../lib/github-api";
 
 // ── Config ──
 
@@ -81,7 +82,7 @@ const WORKER_API_KEY = process.env.WORKER_API_KEY;
 const SCAN_INTERVAL_MS = Number(
 	process.env.SCAN_INTERVAL_MS ?? 30_000,
 );
-const BATCH_SIZE = Number(process.env.SCAN_BATCH_SIZE ?? 10);
+const BATCH_SIZE = Number(process.env.SCAN_BATCH_SIZE ?? 50);
 const SINGLE_CYCLE = process.env.SCAN_SINGLE_CYCLE === "true";
 
 // ── API Client ──
@@ -178,6 +179,7 @@ async function reportComplete(
 	scanReport: unknown,
 	githubUrl?: string,
 	clawhubUrl?: string,
+	commitSha?: string,
 ): Promise<CompleteResponse> {
 	return workerApi<CompleteResponse>({
 		action: "complete",
@@ -185,6 +187,7 @@ async function reportComplete(
 		scanReport,
 		githubUrl,
 		clawhubUrl,
+		commitSha,
 	});
 }
 
@@ -230,6 +233,7 @@ async function processJob(job: {
 
 		let scanReport;
 		let clawHubUrl: string | undefined;
+		let commitSha: string | undefined;
 
 		if (clawHubParsed) {
 			const { report, meta } = await scanClawHubSkill(
@@ -267,6 +271,14 @@ async function processJob(job: {
 			if (!scanReport.skill.author) {
 				scanReport.skill.author = owner;
 			}
+
+			// Extract commit SHA for change detection tracking
+			try {
+				const sha = await getLatestCommitSha(owner, repo, subpath);
+				if (sha) commitSha = sha;
+			} catch {
+				// Non-fatal — continue without SHA
+			}
 		} else {
 			throw new Error(`Unsupported URL: ${job.url}`);
 		}
@@ -277,6 +289,7 @@ async function processJob(job: {
 			scanReport,
 			isGitHub ? job.url : undefined,
 			clawHubUrl,
+			commitSha,
 		);
 
 		return { success: true, slug: scanReport.skill.slug };
@@ -287,26 +300,12 @@ async function processJob(job: {
 	}
 }
 
-async function runCycle() {
-	const now = new Date().toLocaleTimeString();
-	console.log(`\n${BOLD}${CYAN}── Scan cycle @ ${now} ──${RESET}`);
-
-	// 1. Detect stale skills and enqueue them (via API)
-	await detectAndEnqueueStale();
-
-	// 2. Claim a batch of jobs (via API)
-	const jobs = await claimJobs(BATCH_SIZE);
-
-	if (jobs.length === 0) {
-		console.log(`  ${DIM}Queue empty — nothing to process${RESET}`);
-		return;
-	}
-
-	console.log(
-		`  ${BOLD}Processing ${jobs.length} job(s) in parallel...${RESET}`,
-	);
-
-	// 3. Scan locally, report results via API
+/**
+ * Process a single batch of jobs. Returns counts.
+ */
+async function processBatch(
+	jobs: Array<{ id: string; skillId: string; url: string; reason: string }>,
+): Promise<{ succeeded: number; failed: number }> {
 	const results = await Promise.allSettled(
 		jobs.map((job) => processJob(job)),
 	);
@@ -335,9 +334,57 @@ async function runCycle() {
 		}
 	}
 
-	console.log(
-		`  ${BOLD}Done:${RESET} ${GREEN}${succeeded} completed${RESET}${failed > 0 ? `, ${RED}${failed} failed${RESET}` : ""}`,
-	);
+	return { succeeded, failed };
+}
+
+/**
+ * Run a full scan cycle — drains the queue by claiming batches
+ * until no more pending jobs remain.
+ */
+async function runCycle() {
+	const now = new Date().toLocaleTimeString();
+	console.log(`\n${BOLD}${CYAN}── Scan cycle @ ${now} ──${RESET}`);
+
+	// 1. Detect stale skills and enqueue them (via API)
+	await detectAndEnqueueStale();
+
+	// 2. Drain the queue — keep claiming batches until empty
+	let totalSucceeded = 0;
+	let totalFailed = 0;
+	let batchNum = 0;
+
+	while (true) {
+		const jobs = await claimJobs(BATCH_SIZE);
+
+		if (jobs.length === 0) {
+			if (batchNum === 0) {
+				console.log(`  ${DIM}Queue empty — nothing to process${RESET}`);
+			}
+			break;
+		}
+
+		batchNum++;
+		console.log(
+			`  ${BOLD}Batch ${batchNum}: processing ${jobs.length} job(s) in parallel...${RESET}`,
+		);
+
+		const { succeeded, failed } = await processBatch(jobs);
+		totalSucceeded += succeeded;
+		totalFailed += failed;
+
+		console.log(
+			`  ${DIM}Batch ${batchNum} done: ${succeeded} completed${failed > 0 ? `, ${failed} failed` : ""}${RESET}`,
+		);
+
+		// If we got fewer jobs than requested, the queue is drained
+		if (jobs.length < BATCH_SIZE) break;
+	}
+
+	if (batchNum > 0) {
+		console.log(
+			`  ${BOLD}Cycle complete:${RESET} ${GREEN}${totalSucceeded} completed${RESET}${totalFailed > 0 ? `, ${RED}${totalFailed} failed${RESET}` : ""} across ${batchNum} batch(es)`,
+		);
+	}
 }
 
 // ── Main ──

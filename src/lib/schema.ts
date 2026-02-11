@@ -56,6 +56,7 @@ export const skills = pgTable("skills", {
 	trustLevel: trustLevel("trust_level").default("unscanned").notNull(),
 	latestVersion: text("latest_version"),
 	stars: integer("stars").default(0).notNull(),
+	lastCommitSha: text("last_commit_sha"), // Latest GitHub commit SHA (for change detection)
 	createdBy: text("created_by"), // Clerk user ID of who imported this skill
 	createdAt: timestamp("created_at").defaultNow().notNull(),
 	updatedAt: timestamp("updated_at").defaultNow().notNull(),

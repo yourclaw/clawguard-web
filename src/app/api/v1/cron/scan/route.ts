@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getRulesInfo } from "@/lib/scanner-client";
 import {
 	findStaleSkills,
+	findSkillsWithChangedCommits,
 	enqueueScan,
 	getQueueStats,
 } from "@/lib/queries";
@@ -34,9 +35,26 @@ async function detectAndEnqueueStale() {
 		if (result.queued) enqueued++;
 	}
 
+	// Also check for commit SHA changes on GitHub-hosted skills
+	let commitChangesFound = 0;
+	try {
+		const changed = await findSkillsWithChangedCommits();
+		for (const s of changed) {
+			const result = await enqueueScan(s.skillId, s.url, "version_changed");
+			if (result.queued) {
+				enqueued++;
+				commitChangesFound++;
+			}
+		}
+	} catch (err) {
+		// Non-fatal — stale-rules detection still succeeded
+		console.error("[cron/scan] Commit SHA check failed:", err);
+	}
+
 	return {
 		currentRules: rulesInfo.total,
 		staleFound: stale.length,
+		commitChangesFound,
 		enqueued,
 	};
 }

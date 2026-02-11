@@ -3,6 +3,8 @@ import { getDb } from "./db";
 import { skills, skillVersions, findings, scanQueue, users, comments, securityReports, skillCves } from "./schema";
 import type { ScanReport } from "@yourclaw/clawguard-scanner";
 import { decomposeSlug } from "./slug-utils";
+import { getLatestCommitSha } from "./github-api";
+import { parseGitHubUrl } from "./security";
 
 // ── Skills listing ──
 
@@ -195,6 +197,7 @@ export async function upsertSkillWithScanResults(
 	githubUrl?: string,
 	clawhubUrl?: string,
 	existingSkillId?: string,
+	commitSha?: string,
 ) {
 	const db = getDb();
 	const {
@@ -241,6 +244,7 @@ export async function upsertSkillWithScanResults(
 				author: skillMeta.author ?? existingSkill.author,
 				githubUrl: githubUrl ?? existingSkill.githubUrl,
 				clawhubUrl: clawhubUrl ?? existingSkill.clawhubUrl,
+				...(commitSha ? { lastCommitSha: commitSha } : {}),
 				updatedAt: new Date(),
 			})
 			.where(eq(skills.id, skillId));
@@ -256,6 +260,7 @@ export async function upsertSkillWithScanResults(
 				clawhubUrl,
 				trustLevel,
 				latestVersion: skillMeta.version ?? "unknown",
+				lastCommitSha: commitSha,
 			})
 			.returning({ id: skills.id });
 		skillId = inserted[0].id;
@@ -271,6 +276,7 @@ export async function upsertSkillWithScanResults(
 		.values({
 			skillId,
 			version: skillMeta.version ?? "unknown",
+			commitSha,
 			scanStatus: dbScanStatus,
 			severityScore: score.total,
 			findingsCount: {
@@ -389,6 +395,7 @@ export async function ensureSkillAndEnqueue(
 	author: string | null,
 	source: "github" | "clawhub",
 	createdBy?: string,
+	reason: "stale_rules" | "version_changed" | "manual" | "scheduled" = "manual",
 ) {
 	const db = getDb();
 
@@ -425,7 +432,7 @@ export async function ensureSkillAndEnqueue(
 		existing = { id: inserted[0].id, slug } as typeof existing;
 	}
 
-	const result = await enqueueScan(existing!.id, url, "manual");
+	const result = await enqueueScan(existing!.id, url, reason);
 
 	return {
 		skillId: existing!.id,
@@ -628,6 +635,86 @@ export async function findStaleSkills(currentRulesCount: number) {
 	}
 
 	return stale;
+}
+
+/**
+ * Find skills whose latest commit SHA has changed on GitHub since last scan.
+ *
+ * Only checks skills that:
+ *   - Have a GitHub URL
+ *   - Have a stored lastCommitSha (i.e., have been scanned at least once)
+ *   - Are not blocked
+ *
+ * Makes one GitHub API call per skill (GET /repos/.../commits?per_page=1).
+ * Errors for individual skills are logged but non-fatal.
+ */
+export async function findSkillsWithChangedCommits(): Promise<
+	Array<{
+		skillId: string;
+		slug: string;
+		url: string;
+		oldSha: string;
+		newSha: string;
+	}>
+> {
+	const db = getDb();
+	const allSkills = await db.select().from(skills);
+
+	const changed: Array<{
+		skillId: string;
+		slug: string;
+		url: string;
+		oldSha: string;
+		newSha: string;
+	}> = [];
+
+	for (const skill of allSkills) {
+		if (skill.trustLevel === "blocked") continue;
+		if (!skill.githubUrl) continue;
+		if (!skill.lastCommitSha) continue;
+
+		const parsed = parseGitHubUrl(skill.githubUrl);
+		if (!parsed) continue;
+
+		try {
+			const latestSha = await getLatestCommitSha(
+				parsed.owner,
+				parsed.repo,
+				parsed.subpath,
+			);
+
+			if (latestSha && latestSha !== skill.lastCommitSha) {
+				changed.push({
+					skillId: skill.id,
+					slug: skill.slug,
+					url: skill.githubUrl,
+					oldSha: skill.lastCommitSha,
+					newSha: latestSha,
+				});
+			}
+		} catch (err) {
+			console.error(
+				`[commit-check] Failed to check ${skill.slug}:`,
+				err instanceof Error ? err.message : err,
+			);
+		}
+	}
+
+	return changed;
+}
+
+/**
+ * Update a skill's lastCommitSha (called after detecting a change or completing a scan).
+ */
+export async function updateSkillCommitSha(
+	skillId: string,
+	commitSha: string,
+): Promise<void> {
+	const db = getDb();
+	await db
+		.update(skills)
+		.set({ lastCommitSha: commitSha, updatedAt: new Date() })
+		.where(eq(skills.id, skillId));
 }
 
 /**

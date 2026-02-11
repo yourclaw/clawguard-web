@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { scanQueue, skills } from "@/lib/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and, like, or, sql } from "drizzle-orm";
 import { rateLimit, getClientIp, validateScanUrl } from "@/lib/security";
-import { enqueueScan } from "@/lib/queries";
+import { enqueueScan, getQueueStats } from "@/lib/queries";
 import { requireAuth, requireAdmin } from "@/lib/auth";
+
+const PAGE_SIZE = 50;
 
 /**
  * GET /api/v1/queue — Get scan queue status with skill info.
  *
  * Admin-only endpoint. Rate limited.
+ *
+ * Query params:
+ *   page    — 1-based page number (default: 1)
+ *   status  — filter by queue status (pending|processing|completed|failed)
+ *   search  — search by skill name, slug, or URL (case-insensitive)
  */
 export async function GET(request: NextRequest) {
 	try {
@@ -24,14 +31,82 @@ export async function GET(request: NextRequest) {
 		const rateLimited = rateLimit(`queue:${ip}`, 60, 60_000);
 		if (rateLimited) return rateLimited;
 
+		const { searchParams } = new URL(request.url);
+		const page = Math.max(1, Number(searchParams.get("page") ?? 1));
+		const statusFilter = searchParams.get("status");
+		const search = searchParams.get("search")?.trim().toLowerCase();
+
 		const db = getDb();
 
-		// Get all queue jobs ordered by creation date
-		const jobs = await db
+		// Build query conditions
+		const conditions = [];
+		if (statusFilter && ["pending", "processing", "completed", "failed"].includes(statusFilter)) {
+			conditions.push(eq(scanQueue.status, statusFilter as "pending" | "processing" | "completed" | "failed"));
+		}
+
+		// If searching, we need to join with skills to filter by name/slug
+		// For search, we do a subquery approach: find matching skill IDs first
+		let matchingSkillIds: string[] | null = null;
+		if (search) {
+			const pattern = `%${search}%`;
+			const matchingSkills = await db
+				.select({ id: skills.id })
+				.from(skills)
+				.where(or(
+					sql`lower(${skills.name}) like ${pattern}`,
+					sql`lower(${skills.slug}) like ${pattern}`,
+					sql`lower(${skills.author}) like ${pattern}`,
+				));
+			matchingSkillIds = matchingSkills.map((s) => s.id);
+
+			// Also match on URL directly in the scan queue
+			// We'll combine skill ID matches with URL matches below
+		}
+
+		// Count total matching jobs for pagination
+		let totalQuery = db.select({ count: sql<number>`count(*)` }).from(scanQueue);
+		if (conditions.length > 0) {
+			totalQuery = totalQuery.where(and(...conditions)) as typeof totalQuery;
+		}
+
+		// For search, we need to further filter
+		let allConditions = conditions.length > 0 ? and(...conditions) : undefined;
+		if (search) {
+			const pattern = `%${search}%`;
+			const searchCondition = matchingSkillIds && matchingSkillIds.length > 0
+				? or(
+					sql`lower(${scanQueue.url}) like ${pattern}`,
+					sql`${scanQueue.skillId} in ${matchingSkillIds.length > 0 ? sql`(${sql.join(matchingSkillIds.map(id => sql`${id}`), sql`,`)})` : sql`(null)`}`,
+				)
+				: sql`lower(${scanQueue.url}) like ${pattern}`;
+
+			allConditions = allConditions
+				? and(allConditions, searchCondition)
+				: searchCondition;
+		}
+
+		const [{ count: total }] = await db
+			.select({ count: sql<number>`cast(count(*) as int)` })
+			.from(scanQueue)
+			.where(allConditions);
+
+		const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+		const safePage = Math.min(page, totalPages);
+		const offset = (safePage - 1) * PAGE_SIZE;
+
+		// Fetch the page of jobs
+		let jobsQuery = db
 			.select()
 			.from(scanQueue)
 			.orderBy(desc(scanQueue.createdAt))
-			.limit(100);
+			.limit(PAGE_SIZE)
+			.offset(offset);
+
+		if (allConditions) {
+			jobsQuery = jobsQuery.where(allConditions) as typeof jobsQuery;
+		}
+
+		const jobs = await jobsQuery;
 
 		// Enrich with skill info — strip internal error details
 		const enrichedJobs = await Promise.all(
@@ -51,6 +126,7 @@ export async function GET(request: NextRequest) {
 					url: job.url,
 					reason: job.reason,
 					status: job.status,
+					priority: job.priority,
 					attempts: job.attempts,
 					// Show a sanitized error message, not raw internals
 					lastError: job.lastError ? "Scan failed — will retry" : null,
@@ -61,15 +137,19 @@ export async function GET(request: NextRequest) {
 			}),
 		);
 
-		// Stats
-		const stats = {
-			pending: jobs.filter((j) => j.status === "pending").length,
-			processing: jobs.filter((j) => j.status === "processing").length,
-			completed: jobs.filter((j) => j.status === "completed").length,
-			failed: jobs.filter((j) => j.status === "failed").length,
-		};
+		// Stats — use real counts from the full table
+		const stats = await getQueueStats();
 
-		return NextResponse.json({ stats, jobs: enrichedJobs });
+		return NextResponse.json({
+			stats,
+			jobs: enrichedJobs,
+			pagination: {
+				page: safePage,
+				pageSize: PAGE_SIZE,
+				totalPages,
+				totalItems: total,
+			},
+		});
 	} catch (error) {
 		console.error("Queue endpoint error:", error);
 		return NextResponse.json(
