@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateCron } from "@/lib/security";
-import { getRepoTree, getLatestCommitSha } from "@/lib/github-api";
+import { getRepoTree } from "@/lib/github-api";
 import { getDb } from "@/lib/db";
 import { skills, scanQueue } from "@/lib/schema";
 import { sql } from "drizzle-orm";

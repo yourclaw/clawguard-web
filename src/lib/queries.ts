@@ -740,17 +740,6 @@ export async function findSkillsWithChangedCommits(): Promise<
 /**
  * Update a skill's lastCommitSha (called after detecting a change or completing a scan).
  */
-export async function updateSkillCommitSha(
-	skillId: string,
-	commitSha: string,
-): Promise<void> {
-	const db = getDb();
-	await db
-		.update(skills)
-		.set({ lastCommitSha: commitSha, updatedAt: new Date() })
-		.where(eq(skills.id, skillId));
-}
-
 /**
  * Upvote a queued scan job to increase its priority.
  */

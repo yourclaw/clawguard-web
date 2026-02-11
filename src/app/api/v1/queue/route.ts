@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import { scanQueue, skills } from "@/lib/schema";
-import { eq, desc, and, like, or, sql } from "drizzle-orm";
+import { eq, desc, and, or, sql } from "drizzle-orm";
 import { rateLimit, getClientIp, validateScanUrl } from "@/lib/security";
 import { enqueueScan, getQueueStats } from "@/lib/queries";
 import { requireAuth, requireAdmin } from "@/lib/auth";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { SkillCard } from "@/components/skill-card";
 
 interface Skill {
@@ -18,6 +18,19 @@ interface Skill {
 	stars: number;
 	createdAt: string;
 	scannedAt: string | null;
+}
+
+interface Pagination {
+	page: number;
+	pageSize: number;
+	totalPages: number;
+	totalItems: number;
+}
+
+interface SkillsData {
+	skills: Skill[];
+	pagination: Pagination;
+	trustCounts: Record<string, number>;
 }
 
 type TrustFilter = "all" | "verified" | "scanned" | "unscanned" | "blocked";
@@ -40,24 +53,20 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 	{ value: "latest-scanned", label: "Latest Scanned" },
 ];
 
-const TRUST_ORDER: Record<string, number> = {
-	verified: 0,
-	scanned: 1,
-	unscanned: 2,
-	blocked: 3,
-};
-
 export default function SkillsPage() {
-	const [skills, setSkills] = useState<Skill[]>([]);
+	const [data, setData] = useState<SkillsData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
+	const [searchInput, setSearchInput] = useState("");
 	const [trustFilter, setTrustFilter] = useState<TrustFilter>("all");
 	const [sort, setSort] = useState<SortOption>("highlighted");
+	const [page, setPage] = useState(1);
 	const [view, setView] = useState<ViewMode>("cards");
 	const [starring, setStarring] = useState<Set<string>>(new Set());
 	const [sortOpen, setSortOpen] = useState(false);
 	const sortRef = useRef<HTMLDivElement>(null);
+	const searchTimeout = useRef<NodeJS.Timeout | null>(null);
 
 	// Close sort dropdown on click outside
 	useEffect(() => {
@@ -72,32 +81,56 @@ export default function SkillsPage() {
 
 	const fetchSkills = useCallback(async () => {
 		try {
-			const res = await fetch("/api/v1/skills");
+			const params = new URLSearchParams();
+			params.set("page", String(page));
+			params.set("sort", sort);
+			if (trustFilter !== "all") params.set("trust", trustFilter);
+			if (search) params.set("search", search);
+
+			const res = await fetch(`/api/v1/skills?${params}`);
 			if (!res.ok) throw new Error("Failed to fetch skills");
 			const json = await res.json();
-			setSkills(json.skills);
+			setData(json);
 			setError(null);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Failed to load");
 		} finally {
 			setLoading(false);
 		}
-	}, []);
+	}, [page, sort, trustFilter, search]);
 
 	useEffect(() => {
+		setLoading(true);
 		fetchSkills();
-		const interval = setInterval(fetchSkills, 15_000);
-		return () => clearInterval(interval);
 	}, [fetchSkills]);
 
+	// Reset to page 1 when filter, search, or sort changes
+	useEffect(() => {
+		setPage(1);
+	}, [trustFilter, search, sort]);
+
+	// Debounced search
+	function handleSearchInput(value: string) {
+		setSearchInput(value);
+		if (searchTimeout.current) clearTimeout(searchTimeout.current);
+		searchTimeout.current = setTimeout(() => {
+			setSearch(value);
+		}, 300);
+	}
+
 	async function handleStar(skillId: string) {
+		if (!data) return;
 		setStarring((prev) => new Set([...prev, skillId]));
 		// Optimistic update
-		setSkills((prev) =>
-			prev.map((s) =>
-				s.id === skillId ? { ...s, stars: s.stars + 1 } : s,
-			),
-		);
+		setData((prev) => {
+			if (!prev) return prev;
+			return {
+				...prev,
+				skills: prev.skills.map((s) =>
+					s.id === skillId ? { ...s, stars: s.stars + 1 } : s,
+				),
+			};
+		});
 		try {
 			const res = await fetch("/api/v1/skills/star", {
 				method: "POST",
@@ -106,19 +139,26 @@ export default function SkillsPage() {
 			});
 			if (!res.ok) {
 				// Revert on failure
-				setSkills((prev) =>
-					prev.map((s) =>
-						s.id === skillId ? { ...s, stars: s.stars - 1 } : s,
-					),
-				);
+				setData((prev) => {
+					if (!prev) return prev;
+					return {
+						...prev,
+						skills: prev.skills.map((s) =>
+							s.id === skillId ? { ...s, stars: s.stars - 1 } : s,
+						),
+					};
+				});
 			}
 		} catch {
-			// Revert on error
-			setSkills((prev) =>
-				prev.map((s) =>
-					s.id === skillId ? { ...s, stars: s.stars - 1 } : s,
-				),
-			);
+			setData((prev) => {
+				if (!prev) return prev;
+				return {
+					...prev,
+					skills: prev.skills.map((s) =>
+						s.id === skillId ? { ...s, stars: s.stars - 1 } : s,
+					),
+				};
+			});
 		} finally {
 			setStarring((prev) => {
 				const next = new Set(prev);
@@ -128,66 +168,9 @@ export default function SkillsPage() {
 		}
 	}
 
-	const filteredAndSorted = useMemo(() => {
-		let result = [...skills];
-
-		// Search
-		if (search.trim()) {
-			const q = search.toLowerCase();
-			result = result.filter(
-				(s) =>
-					s.name.toLowerCase().includes(q) ||
-					(s.description?.toLowerCase().includes(q) ?? false) ||
-					(s.author?.toLowerCase().includes(q) ?? false),
-			);
-		}
-
-		// Filter
-		if (trustFilter !== "all") {
-			result = result.filter((s) => s.trustLevel === trustFilter);
-		}
-
-		// Sort
-		switch (sort) {
-			case "highlighted":
-				result.sort((a, b) => {
-					const ta = TRUST_ORDER[a.trustLevel] ?? 9;
-					const tb = TRUST_ORDER[b.trustLevel] ?? 9;
-					if (ta !== tb) return ta - tb;
-					return (a.severityScore ?? 999) - (b.severityScore ?? 999);
-				});
-				break;
-			case "stars":
-				result.sort((a, b) => b.stars - a.stars);
-				break;
-			case "newest":
-				result.sort(
-					(a, b) =>
-						new Date(b.createdAt).getTime() -
-						new Date(a.createdAt).getTime(),
-				);
-				break;
-			case "severity":
-				result.sort(
-					(a, b) =>
-						(b.severityScore ?? -1) - (a.severityScore ?? -1),
-				);
-				break;
-			case "latest-scanned":
-				result.sort((a, b) => {
-					const da = a.scannedAt
-						? new Date(a.scannedAt).getTime()
-						: 0;
-					const db_ = b.scannedAt
-						? new Date(b.scannedAt).getTime()
-						: 0;
-					return db_ - da;
-				});
-				break;
-		}
-
-		return result;
-	}, [skills, search, trustFilter, sort]);
+	const pagination = data?.pagination;
+	const trustCounts = data?.trustCounts ?? {};
+	const skills = data?.skills ?? [];
 
 	return (
 		<div className="max-w-6xl mx-auto px-4 py-12">
@@ -203,13 +186,41 @@ export default function SkillsPage() {
 
 			{/* Search */}
 			<div className="mb-6">
-				<input
-					type="text"
-					value={search}
-					onChange={(e) => setSearch(e.target.value)}
-					placeholder="Search skills by name, description, or author..."
-					className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#e8654a]/30 focus:border-[#e8654a] transition-colors"
-				/>
+				<div className="relative">
+					<svg
+						className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						strokeWidth={2}
+					>
+						<path
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
+						/>
+					</svg>
+					<input
+						type="text"
+						value={searchInput}
+						onChange={(e) => handleSearchInput(e.target.value)}
+						placeholder="Search skills by name, description, or author..."
+						className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-gray-200 bg-white text-sm text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#e8654a]/30 focus:border-[#e8654a] transition-colors"
+					/>
+					{searchInput && (
+						<button
+							onClick={() => {
+								setSearchInput("");
+								setSearch("");
+							}}
+							className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+						>
+							<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+								<path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+							</svg>
+						</button>
+					)}
+				</div>
 			</div>
 
 			{/* Filters */}
@@ -227,9 +238,7 @@ export default function SkillsPage() {
 						{f.label}
 						{f.value !== "all" && (
 							<span className="ml-1 opacity-70">
-								{skills.filter(
-									(s) => s.trustLevel === f.value,
-								).length}
+								{(trustCounts[f.value] ?? 0).toLocaleString()}
 							</span>
 						)}
 					</button>
@@ -281,8 +290,9 @@ export default function SkillsPage() {
 
 				<div className="flex items-center gap-1">
 					<span className="text-xs text-gray-400 mr-2">
-						{filteredAndSorted.length} skill
-						{filteredAndSorted.length !== 1 ? "s" : ""}
+						{pagination
+							? `${pagination.totalItems.toLocaleString()} skill${pagination.totalItems !== 1 ? "s" : ""}`
+							: ""}
 					</span>
 					{/* Card view */}
 					<button
@@ -345,9 +355,9 @@ export default function SkillsPage() {
 				<div className="text-center py-16 text-gray-400">
 					Loading...
 				</div>
-			) : filteredAndSorted.length === 0 ? (
+			) : skills.length === 0 ? (
 				<div className="text-center py-16 text-gray-400">
-					{skills.length === 0 ? (
+					{pagination && pagination.totalItems === 0 && !search ? (
 						<>
 							<p className="text-lg">
 								No skills in the registry yet.
@@ -368,15 +378,19 @@ export default function SkillsPage() {
 								.
 							</p>
 						</>
+					) : search ? (
+						<p className="text-lg">
+							No skills match &ldquo;{search}&rdquo;
+						</p>
 					) : (
 						<p className="text-lg">
-							No skills match your search and filters.
+							No skills match your filters.
 						</p>
 					)}
 				</div>
 			) : view === "cards" ? (
 				<div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-					{filteredAndSorted.map((skill) => (
+					{skills.map((skill) => (
 						<SkillCard
 							key={skill.slug}
 							id={skill.id}
@@ -400,7 +414,7 @@ export default function SkillsPage() {
 				</div>
 			) : (
 				<div className="space-y-2">
-					{filteredAndSorted.map((skill) => (
+					{skills.map((skill) => (
 						<SkillCard
 							key={skill.slug}
 							id={skill.id}
@@ -421,6 +435,52 @@ export default function SkillsPage() {
 							isStarring={starring.has(skill.id)}
 						/>
 					))}
+				</div>
+			)}
+
+			{/* Pagination */}
+			{pagination && pagination.totalPages > 1 && (
+				<div className="flex items-center justify-between mt-8">
+					<p className="text-xs text-gray-500">
+						Showing {((pagination.page - 1) * pagination.pageSize) + 1}–{Math.min(pagination.page * pagination.pageSize, pagination.totalItems)} of {pagination.totalItems.toLocaleString()} skills
+					</p>
+					<div className="flex items-center gap-1">
+						<button
+							onClick={() => setPage(1)}
+							disabled={pagination.page <= 1}
+							className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+						>
+							First
+						</button>
+						<button
+							onClick={() => setPage((p) => Math.max(1, p - 1))}
+							disabled={pagination.page <= 1}
+							className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+						>
+							<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+								<path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+							</svg>
+						</button>
+						<span className="text-xs px-3 py-1 text-gray-700 font-medium">
+							{pagination.page} / {pagination.totalPages.toLocaleString()}
+						</span>
+						<button
+							onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+							disabled={pagination.page >= pagination.totalPages}
+							className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+						>
+							<svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+								<path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+							</svg>
+						</button>
+						<button
+							onClick={() => setPage(pagination.totalPages)}
+							disabled={pagination.page >= pagination.totalPages}
+							className="text-xs px-2 py-1 rounded border border-gray-200 text-gray-500 hover:bg-gray-50 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+						>
+							Last
+						</button>
+					</div>
 				</div>
 			)}
 		</div>
