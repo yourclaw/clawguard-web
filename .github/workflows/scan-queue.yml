@@ -59,22 +59,6 @@ jobs:
     steps:
       - name: Checkout clawguard-web
         uses: actions/checkout@v4
-        with:
-          path: clawguard-web
-
-      - name: Checkout clawguard-scanner
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/clawguard-scanner
-          path: clawguard-scanner
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Checkout clawguard-rules
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ github.repository_owner }}/clawguard-rules
-          path: clawguard-rules
-          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -115,24 +99,14 @@ jobs:
           pip install semgrep
           echo "✓ semgrep $(semgrep --version)"
 
-      # ── Build workspace dependencies ──
+      # ── Install dependencies (scanner + rules come from npm) ──
 
-      - name: Build clawguard-rules
-        working-directory: clawguard-rules
-        run: npm install && npm run build
-
-      - name: Build clawguard-scanner
-        working-directory: clawguard-scanner
-        run: npm install && npm run build
-
-      - name: Install clawguard-web dependencies
-        working-directory: clawguard-web
+      - name: Install dependencies
         run: npm install
 
       # ── Process the entire queue via API ──
 
       - name: Process scan queue
-        working-directory: clawguard-web
         env:
           SCAN_SINGLE_CYCLE: "true"
         run: |
