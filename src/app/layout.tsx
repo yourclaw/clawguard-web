@@ -10,6 +10,7 @@ import {
 } from "@clerk/nextjs";
 import { ClawGuardLogo } from "@/components/logo";
 import { requireAuth } from "@/lib/auth";
+import { Analytics } from "@vercel/analytics/react";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -146,6 +147,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         <Nav />
         <main className="flex-1">{children}</main>
         <Footer />
+        <Analytics />
       </body>
     </html>
   );

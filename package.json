@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "^6.37.3",
+    "@vercel/analytics": "^1.6.1",
     "@yourclaw/clawguard-rules": "^0.1.0",
     "@yourclaw/clawguard-scanner": "^0.2.0",
     "drizzle-kit": "^0.31.8",
