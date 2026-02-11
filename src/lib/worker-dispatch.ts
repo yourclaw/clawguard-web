@@ -1,14 +1,17 @@
 /**
  * Trigger the GitHub Actions scan worker via workflow_dispatch.
- * Fire-and-forget — if it fails the job stays in the queue and
- * gets picked up by the nightly cron as a fallback.
+ *
+ * Throws on failure so callers can distinguish success/failure.
+ * When used fire-and-forget, wrap in `.catch(() => {})`.
  */
 export async function triggerScanWorker(): Promise<void> {
 	const token = process.env.GH_PAT;
 	const repo = process.env.GITHUB_WORKER_REPO ?? "yourclaw/clawguard-web";
 	const workflow = process.env.GITHUB_WORKER_WORKFLOW ?? "scan-queue.yml";
 
-	if (!token) return; // Not configured — rely on nightly cron
+	if (!token) {
+		throw new Error("GH_PAT not configured — cannot dispatch worker");
+	}
 
 	const res = await fetch(
 		`https://api.github.com/repos/${repo}/actions/workflows/${workflow}/dispatches`,
@@ -26,6 +29,6 @@ export async function triggerScanWorker(): Promise<void> {
 
 	if (!res.ok) {
 		const text = await res.text().catch(() => "");
-		console.error(`workflow_dispatch failed (${res.status}): ${text}`);
+		throw new Error(`workflow_dispatch failed (${res.status}): ${text}`);
 	}
 }

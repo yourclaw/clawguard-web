@@ -53,14 +53,24 @@ export async function GET(request: NextRequest) {
 		const staleResult = await detectAndEnqueueStale();
 		const queueStats = await getQueueStats();
 
-		// Trigger the GitHub Actions worker if we enqueued anything
-		if (staleResult.enqueued > 0) {
-			triggerScanWorker().catch(() => {});
+		// Trigger the GitHub Actions worker if there's any pending work:
+		// - Newly enqueued stale skills, OR
+		// - Pre-existing pending jobs from manual submissions
+		const pendingCount = (queueStats.pending ?? 0) + (queueStats.processing ?? 0);
+		let workerDispatched = false;
+		if (pendingCount > 0) {
+			try {
+				await triggerScanWorker();
+				workerDispatched = true;
+			} catch {
+				workerDispatched = false;
+			}
 		}
 
 		return NextResponse.json({
 			...staleResult,
 			queue: queueStats,
+			workerDispatched,
 		});
 	} catch (error) {
 		console.error("Cron scan error:", error);
@@ -86,9 +96,22 @@ export async function POST(request: NextRequest) {
 		const staleResult = await detectAndEnqueueStale();
 		const queueStats = await getQueueStats();
 
+		// Same dispatch logic as GET — trigger worker if anything is pending
+		const pendingCount = (queueStats.pending ?? 0) + (queueStats.processing ?? 0);
+		let workerDispatched = false;
+		if (pendingCount > 0) {
+			try {
+				await triggerScanWorker();
+				workerDispatched = true;
+			} catch {
+				workerDispatched = false;
+			}
+		}
+
 		return NextResponse.json({
 			...staleResult,
 			queue: queueStats,
+			workerDispatched,
 		});
 	} catch (error) {
 		console.error("Manual cron error:", error);

@@ -565,9 +565,15 @@ export async function failScanJob(jobId: string, error: string) {
 }
 
 /**
- * Find all skills with stale scans (rules count changed).
- * Returns skills that have a scan URL and whose stored rulesChecked differs
- * from the current count.
+ * Find all skills that need (re-)scanning.
+ *
+ * A skill is considered stale when ANY of these are true:
+ *   1. It has never been scanned (no scan report at all — "unscanned").
+ *   2. Its latest scan used a different rule count than the current one.
+ *
+ * Excluded:
+ *   - Skills with trustLevel "blocked" (admin-blocked, skip until unblocked).
+ *   - Skills with no URL (can't scan without a source).
  */
 export async function findStaleSkills(currentRulesCount: number) {
 	const db = getDb();
@@ -581,6 +587,9 @@ export async function findStaleSkills(currentRulesCount: number) {
 	}> = [];
 
 	for (const skill of allSkills) {
+		// Skip blocked skills — admin must unblock first
+		if (skill.trustLevel === "blocked") continue;
+
 		const url = skill.clawhubUrl ?? skill.githubUrl;
 		if (!url) continue;
 
@@ -593,7 +602,17 @@ export async function findStaleSkills(currentRulesCount: number) {
 			.limit(1);
 
 		const latestVersion = versions[0];
-		if (!latestVersion?.scanReport) continue;
+
+		// Never scanned → definitely stale
+		if (!latestVersion?.scanReport) {
+			stale.push({
+				skillId: skill.id,
+				slug: skill.slug,
+				url,
+				storedRulesCount: null,
+			});
+			continue;
+		}
 
 		const report = latestVersion.scanReport as Record<string, unknown>;
 		const storedRulesCount = report.rulesChecked as number | undefined;
