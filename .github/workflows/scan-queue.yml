@@ -115,14 +115,6 @@ jobs:
           pip install semgrep
           echo "✓ semgrep $(semgrep --version)"
 
-      - name: Install snyk
-        if: ${{ secrets.SNYK_TOKEN != '' }}
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        run: |
-          npm install -g snyk
-          echo "✓ snyk $(snyk --version)"
-
       # ── Build workspace dependencies ──
 
       - name: Build clawguard-rules
