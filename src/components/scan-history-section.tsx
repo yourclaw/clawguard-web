@@ -165,6 +165,7 @@ export function ScanHistorySection({
 											<span className="hidden sm:inline">
 												<SeverityScore
 													score={v.severityScore}
+													scanStatus={v.scanStatus}
 												/>
 											</span>
 										)}

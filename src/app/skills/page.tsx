@@ -400,6 +400,8 @@ export default function SkillsPage() {
 							author={skill.author ?? undefined}
 							trustLevel={skill.trustLevel}
 							severityScore={skill.severityScore ?? undefined}
+							scanStatus={skill.scanStatus ?? undefined}
+							lastScannedAt={skill.scannedAt ?? undefined}
 							findingsCount={
 								skill.findingsCount as
 									| Record<string, number>
@@ -424,6 +426,8 @@ export default function SkillsPage() {
 							author={skill.author ?? undefined}
 							trustLevel={skill.trustLevel}
 							severityScore={skill.severityScore ?? undefined}
+							scanStatus={skill.scanStatus ?? undefined}
+							lastScannedAt={skill.scannedAt ?? undefined}
 							findingsCount={
 								skill.findingsCount as
 									| Record<string, number>

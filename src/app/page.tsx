@@ -107,6 +107,8 @@ export default async function Home() {
                 author={skill.author ?? undefined}
                 trustLevel={skill.trustLevel}
                 severityScore={skill.severityScore ?? undefined}
+                scanStatus={skill.scanStatus ?? undefined}
+                lastScannedAt={skill.scannedAt ? new Date(skill.scannedAt).toISOString() : undefined}
                 findingsCount={
                   skill.findingsCount as
                     | Record<string, number>
@@ -137,6 +139,8 @@ export default async function Home() {
                 author={skill.author ?? undefined}
                 trustLevel={skill.trustLevel}
                 severityScore={skill.severityScore ?? undefined}
+                scanStatus={skill.scanStatus ?? undefined}
+                lastScannedAt={skill.scannedAt ? new Date(skill.scannedAt).toISOString() : undefined}
                 findingsCount={
                   skill.findingsCount as
                     | Record<string, number>

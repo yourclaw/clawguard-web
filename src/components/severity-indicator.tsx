@@ -42,10 +42,14 @@ export function SeverityIndicator({ severity }: { severity: Severity }) {
 	);
 }
 
-export function SeverityScore({ score }: { score: number }) {
+export function SeverityScore({ score, scanStatus }: { score: number; scanStatus?: string }) {
 	let color = "text-green-600";
 	let label = "Clean";
-	if (score >= 70) {
+
+	if (scanStatus === "error") {
+		color = "text-amber-600";
+		label = "Incomplete";
+	} else if (score >= 70) {
 		color = "text-red-600";
 		label = "Critical";
 	} else if (score >= 40) {

@@ -99,6 +99,23 @@ jobs:
           pip install semgrep
           echo "✓ semgrep $(semgrep --version)"
 
+      - name: Pre-download semgrep rules
+        run: |
+          # Download rules once so parallel scans use the local cache
+          mkdir -p /tmp/semgrep-rules
+          semgrep --config auto --generate-config /tmp/semgrep-rules/.semgrep.yml 2>/dev/null || true
+          # Warm the cache by running a dry scan on an empty dir
+          mkdir -p /tmp/semgrep-warmup
+          echo "# empty" > /tmp/semgrep-warmup/test.sh
+          semgrep scan --config auto --json --quiet /tmp/semgrep-warmup > /dev/null 2>&1 || true
+          rm -rf /tmp/semgrep-warmup
+          echo "✓ semgrep rules cached"
+
+      - name: Install mcp-scan
+        run: |
+          pip install mcp-scan
+          echo "✓ mcp-scan installed"
+
       # ── Install dependencies (scanner + rules come from npm) ──
 
       - name: Install dependencies

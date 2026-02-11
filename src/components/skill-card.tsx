@@ -2,6 +2,19 @@ import Link from "next/link";
 import { TrustBadge } from "./trust-badge";
 import { SeverityScore } from "./severity-indicator";
 
+function timeAgo(dateStr: string): string {
+	const diff = Date.now() - new Date(dateStr).getTime();
+	const mins = Math.floor(diff / 60_000);
+	if (mins < 1) return "just now";
+	if (mins < 60) return `${mins}m ago`;
+	const hrs = Math.floor(mins / 60);
+	if (hrs < 24) return `${hrs}h ago`;
+	const days = Math.floor(hrs / 24);
+	if (days < 30) return `${days}d ago`;
+	const months = Math.floor(days / 30);
+	return `${months}mo ago`;
+}
+
 interface SkillCardProps {
 	id: string;
 	slug: string;
@@ -10,12 +23,14 @@ interface SkillCardProps {
 	author?: string;
 	trustLevel: "verified" | "scanned" | "unscanned" | "blocked";
 	severityScore?: number;
+	scanStatus?: string;
 	findingsCount?: {
 		critical?: number;
 		high?: number;
 		medium?: number;
 		low?: number;
 	};
+	lastScannedAt?: string;
 	stars: number;
 	mode?: "card" | "list";
 	onStar?: (id: string) => void;
@@ -65,7 +80,9 @@ export function SkillCard({
 	author,
 	trustLevel,
 	severityScore,
+	scanStatus,
 	findingsCount,
+	lastScannedAt,
 	stars,
 	mode = "card",
 	onStar,
@@ -104,12 +121,17 @@ export function SkillCard({
 
 				<div className="flex items-center gap-4 text-xs text-gray-400 shrink-0">
 					{severityScore != null && (
-						<SeverityScore score={severityScore} />
+						<SeverityScore score={severityScore} scanStatus={scanStatus} />
 					)}
 					<span>
 						{totalFindings} finding
 						{totalFindings !== 1 ? "s" : ""}
 					</span>
+					{lastScannedAt && (
+						<span title={new Date(lastScannedAt).toLocaleString()}>
+							{timeAgo(lastScannedAt)}
+						</span>
+					)}
 					{author && <span>{author}</span>}
 					{onStar && (
 						<StarButton
@@ -152,7 +174,7 @@ export function SkillCard({
 			<div className="flex items-center gap-1.5 mt-4 text-xs text-gray-400">
 				{severityScore != null && (
 					<>
-						<SeverityScore score={severityScore} />
+						<SeverityScore score={severityScore} scanStatus={scanStatus} />
 						<span className="mx-1">&middot;</span>
 					</>
 				)}
@@ -167,6 +189,14 @@ export function SkillCard({
 					<>
 						<span className="mx-1">&middot;</span>
 						<span>{author}</span>
+					</>
+				)}
+				{lastScannedAt && (
+					<>
+						<span className="mx-1">&middot;</span>
+						<span title={new Date(lastScannedAt).toLocaleString()}>
+							{timeAgo(lastScannedAt)}
+						</span>
 					</>
 				)}
 			</div>

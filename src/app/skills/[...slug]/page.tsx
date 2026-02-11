@@ -191,7 +191,7 @@ export default async function SkillDetailPage({
 					<div className="text-sm text-gray-500">Risk</div>
 					<div className="text-xl mt-1">
 						{latestVersion ? (
-							<SeverityScore score={latestVersion.severityScore ?? 0} />
+							<SeverityScore score={latestVersion.severityScore ?? 0} scanStatus={latestVersion.scanStatus} />
 						) : (
 							<span className="text-gray-400 font-semibold">—</span>
 						)}
@@ -313,9 +313,11 @@ export default async function SkillDetailPage({
 			</h2>
 			{findings.length === 0 ? (
 				<div className="p-6 rounded-xl border border-gray-200 bg-white text-center text-gray-400">
-					{latestVersion
-						? "No security findings — this skill passed all checks."
-						: "This skill has not been scanned yet."}
+					{!latestVersion
+						? "This skill has not been scanned yet."
+						: latestVersion.scanStatus === "error"
+							? "No findings, but some scanners failed. Results may be incomplete."
+							: "No security findings — this skill passed all checks."}
 				</div>
 			) : (
 				<div className="space-y-3">
