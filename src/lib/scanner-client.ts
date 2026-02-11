@@ -143,27 +143,40 @@ export async function scanGitHubRepo(
 	const tempDir = mkdtempSync(join(tmpdir(), "clawguard-scan-"));
 
 	try {
-		// Parse owner/repo and optional subpath from the URL
+		// Parse owner/repo, optional branch, and optional subpath from the URL
 		const urlMatch = githubUrl.match(
-			/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/[a-zA-Z0-9_.-]+\/(.+?))?$/,
+			/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/([a-zA-Z0-9_.-]+)\/(.+?))?$/,
 		);
 		if (!urlMatch) throw new Error(`Invalid GitHub URL: ${githubUrl}`);
 
 		const owner = urlMatch[1];
 		const repo = urlMatch[2];
-		const subpath = urlMatch[3];
+		const branch = urlMatch[3]; // e.g. "main"
+		const subpath = urlMatch[4];
 		const cloneUrl = `https://github.com/${owner}/${repo}`;
+		const repoDir = `${tempDir}/repo`;
 
-		// Shallow clone for speed
-		execSync(`git clone --depth 1 ${cloneUrl} ${tempDir}/repo`, {
-			timeout: 30_000,
-			stdio: "pipe",
-		});
+		if (subpath) {
+			// Sparse checkout — only fetch the specific subdirectory.
+			// Avoids cloning a 46K-file monorepo when we only need one skill folder.
+			execSync(`git init ${repoDir}`, { timeout: 5_000, stdio: "pipe" });
+			execSync(`git -C ${repoDir} remote add origin ${cloneUrl}`, { timeout: 5_000, stdio: "pipe" });
+			execSync(`git -C ${repoDir} config core.sparseCheckout true`, { timeout: 5_000, stdio: "pipe" });
+			mkdirSync(join(repoDir, ".git", "info"), { recursive: true });
+			writeFileSync(join(repoDir, ".git", "info", "sparse-checkout"), subpath + "\n");
+			execSync(`git -C ${repoDir} pull --depth 1 origin ${branch || "main"}`, { timeout: 30_000, stdio: "pipe" });
+		} else {
+			// Full shallow clone for standalone repos
+			execSync(`git clone --depth 1 ${cloneUrl} ${repoDir}`, {
+				timeout: 30_000,
+				stdio: "pipe",
+			});
+		}
 
 		// If subpath provided, scan only that directory
 		const scanPath = subpath
-			? join(tempDir, "repo", subpath)
-			: join(tempDir, "repo");
+			? join(repoDir, subpath)
+			: repoDir;
 
 		const report = await scanSkill(scanPath, {
 			builtinOnly: false,

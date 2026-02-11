@@ -82,7 +82,7 @@ const WORKER_API_KEY = process.env.WORKER_API_KEY;
 const SCAN_INTERVAL_MS = Number(
 	process.env.SCAN_INTERVAL_MS ?? 30_000,
 );
-const BATCH_SIZE = Number(process.env.SCAN_BATCH_SIZE ?? 50);
+const BATCH_SIZE = Number(process.env.SCAN_BATCH_SIZE ?? 25);
 const SINGLE_CYCLE = process.env.SCAN_SINGLE_CYCLE === "true";
 
 // ── API Client ──
@@ -202,6 +202,15 @@ async function detectStale(): Promise<StaleResponse> {
 	return workerApi<StaleResponse>({ action: "stale" });
 }
 
+interface RecoverResponse {
+	recovered: number;
+}
+
+async function recoverStuck(): Promise<number> {
+	const res = await workerApi<RecoverResponse>({ action: "recover" });
+	return res.recovered;
+}
+
 // ── Scan Processing ──
 
 async function detectAndEnqueueStale(): Promise<number> {
@@ -221,12 +230,25 @@ async function detectAndEnqueueStale(): Promise<number> {
 	return result.enqueued;
 }
 
+/**
+ * Derive a short human-readable label from a scan URL.
+ * e.g. "github.com/owner/repo" or "clawhub:owner/skill"
+ */
+function jobLabel(url: string): string {
+	const clawhub = parseClawHubUrl(url);
+	if (clawhub) return `clawhub:${clawhub.owner}/${clawhub.slug}`;
+	return url.replace("https://", "").replace(/\/$/, "");
+}
+
 async function processJob(job: {
 	id: string;
 	skillId: string;
 	url: string;
 	reason: string;
 }): Promise<{ success: boolean; slug?: string; error?: string }> {
+	const label = jobLabel(job.url);
+	const t0 = Date.now();
+
 	try {
 		const clawHubParsed = parseClawHubUrl(job.url);
 		const isGitHub = job.url.startsWith("https://github.com/");
@@ -236,6 +258,7 @@ async function processJob(job: {
 		let commitSha: string | undefined;
 
 		if (clawHubParsed) {
+			console.log(`    ${DIM}⟳ [${label}] scanning clawhub skill...${RESET}`);
 			const { report, meta } = await scanClawHubSkill(
 				clawHubParsed.slug,
 			);
@@ -251,6 +274,7 @@ async function processJob(job: {
 				meta.summary || scanReport.skill.description;
 			scanReport.skill.author = author;
 		} else if (isGitHub) {
+			console.log(`    ${DIM}⟳ [${label}] cloning & scanning...${RESET}`);
 			scanReport = await scanGitHubRepo(job.url);
 
 			// Compose author-scoped slug from GitHub URL (supports subpaths)
@@ -283,6 +307,10 @@ async function processJob(job: {
 			throw new Error(`Unsupported URL: ${job.url}`);
 		}
 
+		const findings = scanReport.findings?.length ?? 0;
+		const status = scanReport.status;
+		console.log(`    ${DIM}⟳ [${label}] reporting results (${status}, ${findings} findings)...${RESET}`);
+
 		// POST results back to the ClawGuard instance
 		await reportComplete(
 			job.id,
@@ -292,9 +320,13 @@ async function processJob(job: {
 			commitSha,
 		);
 
+		const totalElapsed = ((Date.now() - t0) / 1000).toFixed(1);
+		console.log(`    ${GREEN}✓${RESET} [${label}] ${status} — ${findings} findings — ${totalElapsed}s`);
 		return { success: true, slug: scanReport.skill.slug };
 	} catch (error) {
 		const msg = error instanceof Error ? error.message : String(error);
+		const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+		console.log(`    ${RED}✗${RESET} [${label}] failed after ${elapsed}s — ${msg}`);
 		await reportFail(job.id, msg).catch(() => {});
 		return { success: false, error: msg };
 	}
@@ -313,24 +345,11 @@ async function processBatch(
 	let succeeded = 0;
 	let failed = 0;
 
-	for (let i = 0; i < results.length; i++) {
-		const r = results[i];
-		const job = jobs[i];
-		const label = job.url.replace("https://", "");
-
+	for (const r of results) {
 		if (r.status === "fulfilled" && r.value.success) {
 			succeeded++;
-			console.log(`    ${GREEN}✓${RESET} ${label}`);
 		} else {
 			failed++;
-			const errorMsg =
-				r.status === "rejected"
-					? r.reason instanceof Error
-						? r.reason.message
-						: String(r.reason)
-					: r.value.error ?? "Unknown error";
-			console.log(`    ${RED}✗${RESET} ${label}`);
-			console.log(`      ${DIM}Error: ${errorMsg}${RESET}`);
 		}
 	}
 
@@ -345,10 +364,20 @@ async function runCycle() {
 	const now = new Date().toLocaleTimeString();
 	console.log(`\n${BOLD}${CYAN}── Scan cycle @ ${now} ──${RESET}`);
 
-	// 1. Detect stale skills and enqueue them (via API)
+	// 1. Recover any jobs stuck in "processing" from a previous crashed cycle
+	try {
+		const recovered = await recoverStuck();
+		if (recovered > 0) {
+			console.log(`  ${YELLOW}Recovered ${recovered} stuck job(s)${RESET} (reset to pending)`);
+		}
+	} catch (err) {
+		console.error(`  ${DIM}Recovery check failed (non-fatal):${RESET}`, err instanceof Error ? err.message : err);
+	}
+
+	// 2. Detect stale skills and enqueue them (via API)
 	await detectAndEnqueueStale();
 
-	// 2. Drain the queue — keep claiming batches until empty
+	// 3. Drain the queue — keep claiming batches until empty
 	let totalSucceeded = 0;
 	let totalFailed = 0;
 	let batchNum = 0;

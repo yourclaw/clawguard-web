@@ -7,6 +7,7 @@ import {
 	failScanJob,
 	findStaleSkills,
 	bulkEnqueueScans,
+	recoverStuckJobs,
 	upsertSkillWithScanResults,
 	getQueueJob,
 } from "@/lib/queries";
@@ -66,6 +67,9 @@ export async function POST(request: NextRequest) {
 
 			case "stale":
 				return handleStale();
+
+			case "recover":
+				return handleRecover();
 
 			default:
 				return NextResponse.json(
@@ -210,6 +214,13 @@ async function handleFail(body: {
 }
 
 export const maxDuration = 60; // Vercel Pro: allow up to 60s
+
+// ── recover ──
+
+async function handleRecover() {
+	const recovered = await recoverStuckJobs(10);
+	return NextResponse.json({ recovered });
+}
 
 // ── stale ──
 

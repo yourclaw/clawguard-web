@@ -514,6 +514,54 @@ export async function ensureSkillAndEnqueue(
 }
 
 /**
+ * Recover jobs stuck in "processing" for longer than `staleMinutes`.
+ *
+ * If a worker crashes or times out, claimed jobs stay "processing" forever.
+ * This resets them to "pending" (if attempts < 3) or "failed" so they can
+ * be retried or cleaned up.
+ *
+ * Returns the number of jobs recovered.
+ */
+export async function recoverStuckJobs(staleMinutes: number = 10): Promise<number> {
+	const db = getDb();
+	const cutoff = new Date(Date.now() - staleMinutes * 60 * 1000);
+
+	// Reset stuck jobs with remaining attempts back to pending
+	const recovered = await db
+		.update(scanQueue)
+		.set({
+			status: "pending",
+			startedAt: null,
+		})
+		.where(
+			and(
+				eq(scanQueue.status, "processing"),
+				sql`${scanQueue.startedAt} < ${cutoff}`,
+				sql`${scanQueue.attempts} < 3`,
+			),
+		)
+		.returning({ id: scanQueue.id });
+
+	// Mark stuck jobs with no remaining attempts as failed
+	const abandoned = await db
+		.update(scanQueue)
+		.set({
+			status: "failed",
+			lastError: "Abandoned: stuck in processing for too long",
+		})
+		.where(
+			and(
+				eq(scanQueue.status, "processing"),
+				sql`${scanQueue.startedAt} < ${cutoff}`,
+				sql`${scanQueue.attempts} >= 3`,
+			),
+		)
+		.returning({ id: scanQueue.id });
+
+	return recovered.length + abandoned.length;
+}
+
+/**
  * Claim up to `batchSize` pending scan jobs at once for parallel processing.
  */
 export async function claimScanBatch(batchSize: number) {

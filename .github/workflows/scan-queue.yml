@@ -34,7 +34,7 @@ on:
       batch_size:
         description: "Max skills to scan in parallel per batch"
         required: false
-        default: "50"
+        default: "25"
       clawguard_url:
         description: "ClawGuard instance URL (default: from secret)"
         required: false
@@ -48,7 +48,7 @@ env:
   # Worker talks to the ClawGuard API — no direct DB access
   CLAWGUARD_URL: ${{ github.event.inputs.clawguard_url || secrets.CLAWGUARD_URL }}
   WORKER_API_KEY: ${{ secrets.WORKER_API_KEY }}
-  SCAN_BATCH_SIZE: ${{ github.event.inputs.batch_size || '50' }}
+  SCAN_BATCH_SIZE: ${{ github.event.inputs.batch_size || '25' }}
 
 jobs:
   scan:
