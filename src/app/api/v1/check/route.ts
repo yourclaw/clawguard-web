@@ -9,7 +9,6 @@ import { getSkillCheckData, getSkillByUnscopedSlug, getSkillWithLatestScan } fro
 export async function GET(request: NextRequest) {
 	const { searchParams } = new URL(request.url);
 	const name = searchParams.get("name");
-	const _version = searchParams.get("version");
 
 	if (!name) {
 		return NextResponse.json(

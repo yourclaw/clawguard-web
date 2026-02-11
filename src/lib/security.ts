@@ -9,7 +9,7 @@
  */
 
 import { NextRequest, NextResponse } from "next/server";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 
 // ── API Key Authentication ──
 
@@ -227,24 +227,3 @@ export function parseGitHubUrl(url: string): {
 	};
 }
 
-// ── HMAC Webhook Verification ──
-
-/**
- * Generate HMAC-SHA256 signature for webhook payloads.
- * Used by the worker to sign requests when posting results back.
- */
-export function generateHmac(payload: string, secret: string): string {
-	return createHmac("sha256", secret).update(payload).digest("hex");
-}
-
-/**
- * Verify HMAC-SHA256 signature on incoming webhook payloads.
- */
-export function verifyHmac(
-	payload: string,
-	signature: string,
-	secret: string,
-): boolean {
-	const expected = generateHmac(payload, secret);
-	return timingSafeCompare(signature, expected);
-}

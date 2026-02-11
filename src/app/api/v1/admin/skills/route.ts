@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { updateSkillTrustLevel, deleteSkill, enqueueScan, getSkillBySlug } from "@/lib/queries";
+import { updateSkillTrustLevel, deleteSkill, enqueueScan } from "@/lib/queries";
 
 /**
  * PATCH /api/v1/admin/skills — Admin action on a skill.

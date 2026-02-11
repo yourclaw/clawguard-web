@@ -40,7 +40,7 @@ let _banList: BanList | null = null;
 
 // ── Loaders ──
 
-export function loadRegistry(): Registry {
+function loadRegistry(): Registry {
 	if (_registry) return _registry;
 
 	if (!existsSync(REGISTRY_PATH)) {
@@ -58,7 +58,7 @@ export function loadRegistry(): Registry {
 	return _registry;
 }
 
-export function loadBanList(): BanList {
+function loadBanList(): BanList {
 	if (_banList) return _banList;
 
 	if (!existsSync(BANLIST_PATH)) {
@@ -119,14 +119,6 @@ export function isSkillBanned(
  */
 export function getRegistrySkills(): RegistrySkill[] {
 	return loadRegistry().skills;
-}
-
-/**
- * Clear cached registry and ban list (useful for tests or hot-reloading).
- */
-export function clearRegistryCache(): void {
-	_registry = null;
-	_banList = null;
 }
 
 // ── Glob matching ──

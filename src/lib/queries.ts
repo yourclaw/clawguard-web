@@ -8,11 +8,6 @@ import { parseGitHubUrl } from "./security";
 
 // ── Skills listing ──
 
-export async function listSkills() {
-	const db = getDb();
-	return db.select().from(skills).orderBy(desc(skills.updatedAt));
-}
-
 export async function listSkillsWithLatestScan() {
 	const db = getDb();
 
@@ -477,48 +472,6 @@ export async function ensureSkillAndEnqueue(
 }
 
 /**
- * Claim the next pending scan job (atomic: sets status to processing).
- * Jobs with higher priority (upvotes) are processed first.
- */
-export async function claimNextScanJob() {
-	const db = getDb();
-
-	// Find highest-priority pending job with < 3 attempts
-	const pending = await db
-		.select()
-		.from(scanQueue)
-		.where(
-			and(
-				eq(scanQueue.status, "pending"),
-				sql`${scanQueue.attempts} < 3`,
-			),
-		)
-		.orderBy(desc(scanQueue.priority), scanQueue.createdAt)
-		.limit(1);
-
-	if (pending.length === 0) return null;
-
-	const job = pending[0];
-
-	// Claim it
-	await db
-		.update(scanQueue)
-		.set({
-			status: "processing",
-			startedAt: new Date(),
-			attempts: job.attempts + 1,
-		})
-		.where(
-			and(
-				eq(scanQueue.id, job.id),
-				eq(scanQueue.status, "pending"), // Optimistic lock
-			),
-		);
-
-	return job;
-}
-
-/**
  * Claim up to `batchSize` pending scan jobs at once for parallel processing.
  */
 export async function claimScanBatch(batchSize: number) {
@@ -737,9 +690,6 @@ export async function findSkillsWithChangedCommits(): Promise<
 	return changed;
 }
 
-/**
- * Update a skill's lastCommitSha (called after detecting a change or completing a scan).
- */
 /**
  * Upvote a queued scan job to increase its priority.
  */

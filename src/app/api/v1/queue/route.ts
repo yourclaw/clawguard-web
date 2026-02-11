@@ -63,12 +63,6 @@ export async function GET(request: NextRequest) {
 			// We'll combine skill ID matches with URL matches below
 		}
 
-		// Count total matching jobs for pagination
-		let totalQuery = db.select({ count: sql<number>`count(*)` }).from(scanQueue);
-		if (conditions.length > 0) {
-			totalQuery = totalQuery.where(and(...conditions)) as typeof totalQuery;
-		}
-
 		// For search, we need to further filter
 		let allConditions = conditions.length > 0 ? and(...conditions) : undefined;
 		if (search) {
