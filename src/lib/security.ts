@@ -162,6 +162,8 @@ export function getClientIp(request: NextRequest): string {
 /**
  * Validate and sanitize a scan URL. Only allows:
  *  - https://github.com/{owner}/{repo}
+ *  - https://github.com/{owner}/{repo}/tree/{branch}/{path...}
+ *  - https://github.com/{owner}/{repo}/blob/{branch}/{path...}
  *  - https://clawhub.ai/{owner}/{slug}
  *
  * Returns the cleaned URL or null if invalid.
@@ -180,11 +182,21 @@ export function validateScanUrl(url: unknown): string | null {
 	// Reject excessively long URLs
 	if (trimmed.length > 500) return null;
 
-	// GitHub: https://github.com/{owner}/{repo}
+	// GitHub: https://github.com/{owner}/{repo} (with optional /tree|blob/{branch}/{path})
 	const githubMatch = trimmed.match(
-		/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)\/?$/,
+		/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(\/(?:tree|blob)\/[a-zA-Z0-9_.-]+\/(.+?))?\/?$/,
 	);
-	if (githubMatch) return `https://github.com/${githubMatch[1]}/${githubMatch[2]}`;
+	if (githubMatch) {
+		const owner = githubMatch[1];
+		const repo = githubMatch[2];
+		const subpath = githubMatch[4];
+		if (subpath) {
+			// Normalize: strip trailing SKILL.md filename if present
+			const dir = subpath.replace(/\/SKILL\.md$/i, "");
+			return `https://github.com/${owner}/${repo}/tree/main/${dir}`;
+		}
+		return `https://github.com/${owner}/${repo}`;
+	}
 
 	// ClawHub: https://clawhub.ai/{owner}/{slug} (with optional trailing path segments)
 	const clawhubMatch = trimmed.match(
@@ -193,6 +205,26 @@ export function validateScanUrl(url: unknown): string | null {
 	if (clawhubMatch) return `https://clawhub.ai/${clawhubMatch[1]}/${clawhubMatch[2]}`;
 
 	return null;
+}
+
+/**
+ * Parse a GitHub URL into its components.
+ * Returns { owner, repo, subpath? } or null if not a GitHub URL.
+ */
+export function parseGitHubUrl(url: string): {
+	owner: string;
+	repo: string;
+	subpath?: string;
+} | null {
+	const match = url.match(
+		/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/[a-zA-Z0-9_.-]+\/(.+?))?$/,
+	);
+	if (!match) return null;
+	return {
+		owner: match[1],
+		repo: match[2],
+		subpath: match[3],
+	};
 }
 
 // ── HMAC Webhook Verification ──

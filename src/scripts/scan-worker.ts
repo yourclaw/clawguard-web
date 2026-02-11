@@ -249,13 +249,21 @@ async function processJob(job: {
 		} else if (isGitHub) {
 			scanReport = await scanGitHubRepo(job.url);
 
-			// Compose author-scoped slug from GitHub URL
-			const parts = new URL(job.url).pathname
-				.split("/")
-				.filter(Boolean);
-			const owner = parts[0];
-			const repo = parts[1];
-			scanReport.skill.slug = composeSlug(owner, repo);
+			// Compose author-scoped slug from GitHub URL (supports subpaths)
+			const ghMatch = job.url.match(
+				/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/[a-zA-Z0-9_.-]+\/(.+?))?$/,
+			);
+			const owner = ghMatch?.[1] ?? "unknown";
+			const repo = ghMatch?.[2] ?? "unknown";
+			const subpath = ghMatch?.[3];
+
+			if (subpath) {
+				const skillDir = subpath.split("/").filter(Boolean).pop() ?? repo;
+				scanReport.skill.slug = composeSlug(owner, skillDir);
+				scanReport.skill.name = scanReport.skill.name || skillDir;
+			} else {
+				scanReport.skill.slug = composeSlug(owner, repo);
+			}
 			if (!scanReport.skill.author) {
 				scanReport.skill.author = owner;
 			}

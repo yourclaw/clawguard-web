@@ -130,7 +130,11 @@ export async function scanClawHubSkill(
 // ── GitHub scanning ──
 
 /**
- * Clone a GitHub repo, scan it with @yourclaw/clawguard-scanner, clean up.
+ * Clone a GitHub repo (or subdirectory), scan it, clean up.
+ *
+ * Accepts:
+ *   - https://github.com/owner/repo
+ *   - https://github.com/owner/repo/tree/main/path/to/skill
  */
 export async function scanGitHubRepo(
 	githubUrl: string,
@@ -139,15 +143,29 @@ export async function scanGitHubRepo(
 	const tempDir = mkdtempSync(join(tmpdir(), "clawguard-scan-"));
 
 	try {
+		// Parse owner/repo and optional subpath from the URL
+		const urlMatch = githubUrl.match(
+			/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/[a-zA-Z0-9_.-]+\/(.+?))?$/,
+		);
+		if (!urlMatch) throw new Error(`Invalid GitHub URL: ${githubUrl}`);
+
+		const owner = urlMatch[1];
+		const repo = urlMatch[2];
+		const subpath = urlMatch[3];
+		const cloneUrl = `https://github.com/${owner}/${repo}`;
+
 		// Shallow clone for speed
-		execSync(`git clone --depth 1 ${githubUrl} ${tempDir}/repo`, {
+		execSync(`git clone --depth 1 ${cloneUrl} ${tempDir}/repo`, {
 			timeout: 30_000,
 			stdio: "pipe",
 		});
 
-		const repoPath = join(tempDir, "repo");
+		// If subpath provided, scan only that directory
+		const scanPath = subpath
+			? join(tempDir, "repo", subpath)
+			: join(tempDir, "repo");
 
-		const report = await scanSkill(repoPath, {
+		const report = await scanSkill(scanPath, {
 			builtinOnly: false,
 			skipAI: true,
 			...options,

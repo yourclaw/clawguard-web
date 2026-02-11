@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseClawHubUrl, fetchClawHubSkillMeta } from "@/lib/scanner-client";
 import { ensureSkillAndEnqueue } from "@/lib/queries";
-import { rateLimit, getClientIp, validateScanUrl } from "@/lib/security";
+import { rateLimit, getClientIp, validateScanUrl, parseGitHubUrl } from "@/lib/security";
 import { composeSlug } from "@/lib/slug-utils";
 import { requireAuth } from "@/lib/auth";
 import { isSkillBanned } from "@/lib/registry";
@@ -103,14 +103,25 @@ export async function POST(request: NextRequest) {
 
 			slug = composeSlug(author, clawHubParsed.slug);
 		} else {
-			// GitHub: https://github.com/{owner}/{repo}
+			// GitHub: https://github.com/{owner}/{repo} or .../tree/{branch}/{path}
 			source = "github";
-			const parts = new URL(url).pathname.split("/").filter(Boolean);
-			const owner = parts[0];
-			const repo = parts[1];
-			slug = composeSlug(owner, repo);
-			name = repo;
-			author = owner;
+			const ghParsed = parseGitHubUrl(url);
+			if (!ghParsed) {
+				return NextResponse.json(
+					{ error: "Could not parse GitHub URL." },
+					{ status: 400 },
+				);
+			}
+			author = ghParsed.owner;
+			if (ghParsed.subpath) {
+				// Subpath: use the last directory as skill name
+				const skillDir = ghParsed.subpath.split("/").filter(Boolean).pop() ?? ghParsed.repo;
+				name = skillDir;
+				slug = composeSlug(author, skillDir);
+			} else {
+				name = ghParsed.repo;
+				slug = composeSlug(author, ghParsed.repo);
+			}
 		}
 
 		// ── Ban list check ──
