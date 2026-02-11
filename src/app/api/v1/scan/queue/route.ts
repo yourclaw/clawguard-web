@@ -12,7 +12,7 @@ import { isSkillBanned } from "@/lib/registry";
  * gets picked up by the nightly cron as a fallback.
  */
 async function triggerScanWorker(): Promise<void> {
-	const token = process.env.GITHUB_PAT;
+	const token = process.env.GH_PAT;
 	const repo = process.env.GITHUB_WORKER_REPO ?? "yourclaw/clawguard-web";
 	const workflow = process.env.GITHUB_WORKER_WORKFLOW ?? "scan-queue.yml";
 
