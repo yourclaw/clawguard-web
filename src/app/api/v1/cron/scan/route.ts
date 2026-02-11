@@ -6,6 +6,7 @@ import {
 	getQueueStats,
 } from "@/lib/queries";
 import { authenticateCron } from "@/lib/security";
+import { triggerScanWorker } from "@/lib/worker-dispatch";
 
 /**
  * Vercel Cron endpoint — detects stale skills and enqueues them.
@@ -51,6 +52,11 @@ export async function GET(request: NextRequest) {
 	try {
 		const staleResult = await detectAndEnqueueStale();
 		const queueStats = await getQueueStats();
+
+		// Trigger the GitHub Actions worker if we enqueued anything
+		if (staleResult.enqueued > 0) {
+			triggerScanWorker().catch(() => {});
+		}
 
 		return NextResponse.json({
 			...staleResult,
