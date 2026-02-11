@@ -15,12 +15,12 @@
 #   - No DATABASE_URL needed — worker only talks to the API
 #   - Gitleaks binary verified via SHA256 checksum
 #   - Concurrency lock prevents overlapping runs
-#   - 30 min timeout caps costs
+#   - 120 min timeout caps costs
 #
 # Cost:
 #   - ubuntu-latest: free for public repos, ~$0.008/min for private
-#   - 30 min timeout × nightly = max ~$7.20/month (private repo worst case)
-#   - Typically finishes in 5-10 min for ~50 skills
+#   - 120 min timeout × triggered = max ~$28.80/month (private repo worst case)
+#   - Worker drains full queue: ~50 skills/batch, ~10-15s per batch
 
 name: Scan Queue
 
@@ -34,7 +34,7 @@ on:
       batch_size:
         description: "Max skills to scan in parallel per batch"
         required: false
-        default: "10"
+        default: "50"
       clawguard_url:
         description: "ClawGuard instance URL (default: from secret)"
         required: false
@@ -48,13 +48,13 @@ env:
   # Worker talks to the ClawGuard API — no direct DB access
   CLAWGUARD_URL: ${{ github.event.inputs.clawguard_url || secrets.CLAWGUARD_URL }}
   WORKER_API_KEY: ${{ secrets.WORKER_API_KEY }}
-  SCAN_BATCH_SIZE: ${{ github.event.inputs.batch_size || '10' }}
+  SCAN_BATCH_SIZE: ${{ github.event.inputs.batch_size || '50' }}
 
 jobs:
   scan:
     name: Process scan queue
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 120
 
     steps:
       - name: Checkout clawguard-web

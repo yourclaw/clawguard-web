@@ -9,6 +9,8 @@ import {
 import { authenticateCron } from "@/lib/security";
 import { triggerScanWorker } from "@/lib/worker-dispatch";
 
+export const maxDuration = 60; // Vercel Pro: allow up to 60s
+
 /**
  * Vercel Cron endpoint — detects stale skills and enqueues them.
  *

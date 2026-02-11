@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authenticateCron } from "@/lib/security";
 import { getRepoTree, getLatestCommitSha } from "@/lib/github-api";
-import {
-	getSkillBySlug,
-	ensureSkillAndEnqueue,
-	enqueueScan,
-	getQueueStats,
-} from "@/lib/queries";
+import { getDb } from "@/lib/db";
+import { skills, scanQueue } from "@/lib/schema";
+import { sql } from "drizzle-orm";
+import { getQueueStats } from "@/lib/queries";
 import { composeSlug } from "@/lib/slug-utils";
 import { triggerScanWorker } from "@/lib/worker-dispatch";
 import { isSkillBanned } from "@/lib/registry";
@@ -18,8 +16,9 @@ import { isSkillBanned } from "@/lib/registry";
  * Architecture:
  *   - Fetches the full git tree in a single API call
  *   - Detects skill directories by looking for SKILL.md files
- *   - New skills → creates placeholder + enqueues for scanning
- *   - Existing skills with changed commits → enqueues for re-scanning
+ *   - Loads ALL existing slugs in one query (avoids N+1)
+ *   - Loads ALL pending queue skill IDs in one query
+ *   - Bulk-inserts new skills and queue entries
  *   - Triggers the GitHub Actions worker if any work is pending
  *
  * Repo structure: skills/{username}/{skill-name}/SKILL.md
@@ -28,12 +27,14 @@ import { isSkillBanned } from "@/lib/registry";
  * Schedule: Every 2 hours (configured in vercel.json)
  */
 
+export const maxDuration = 60; // Vercel Pro: allow up to 60s
+
 const OPENCLAW_OWNER = "openclaw";
 const OPENCLAW_REPO = "skills";
 const SKILLS_PREFIX = "skills/";
 
-/** Max new skills to enqueue per cycle (0 = unlimited). */
-const MAX_NEW_PER_CYCLE = 0;
+/** How many skills to INSERT per batch (reduces round trips). */
+const INSERT_BATCH_SIZE = 200;
 
 interface DiscoveredSkill {
 	author: string;
@@ -75,15 +76,50 @@ function discoverSkillsFromTree(
 }
 
 async function discoverAndEnqueue() {
+	const db = getDb();
+
 	// 1. Fetch the full tree in a single API call
 	const tree = await getRepoTree(OPENCLAW_OWNER, OPENCLAW_REPO, "main");
 	const discovered = discoverSkillsFromTree(tree);
+
+	// 2. Load ALL existing skill slugs in one query (avoids N+1 problem)
+	const existingSkills = await db
+		.select({
+			id: skills.id,
+			slug: skills.slug,
+			lastCommitSha: skills.lastCommitSha,
+			githubUrl: skills.githubUrl,
+		})
+		.from(skills);
+	const existingBySlug = new Map(existingSkills.map((s) => [s.slug, s]));
+
+	// 3. Load ALL pending/processing queue skill IDs to skip duplicates
+	const pendingJobs = await db
+		.select({ skillId: scanQueue.skillId })
+		.from(scanQueue)
+		.where(sql`${scanQueue.status} IN ('pending', 'processing')`);
+	const pendingSkillIds = new Set(pendingJobs.map((j) => j.skillId));
 
 	let newSkills = 0;
 	let commitChanges = 0;
 	let enqueued = 0;
 	let skipped = 0;
 	let alreadyTracked = 0;
+
+	// Collect new skills and queue entries for batch insert
+	const newSkillRows: Array<{
+		slug: string;
+		name: string;
+		author: string;
+		trustLevel: "unscanned";
+		githubUrl: string;
+	}> = [];
+
+	// Skills that need queuing (after insert, we'll need their IDs)
+	const slugsNeedingQueue: Set<string> = new Set();
+
+	// Existing skills that need re-queuing due to commit change
+	const existingNeedingRequeue: Array<{ skillId: string; url: string }> = [];
 
 	for (const skill of discovered) {
 		// Ban list check
@@ -92,62 +128,80 @@ async function discoverAndEnqueue() {
 			continue;
 		}
 
-		// Check if skill already exists in DB
-		const existing = await getSkillBySlug(skill.slug);
+		const existing = existingBySlug.get(skill.slug);
 
 		if (!existing) {
-			// Throttle new skill imports if limit is set
-			if (MAX_NEW_PER_CYCLE > 0 && newSkills >= MAX_NEW_PER_CYCLE) {
-				skipped++;
-				continue;
-			}
-
-			// New skill — create placeholder and enqueue
-			const result = await ensureSkillAndEnqueue(
-				skill.url,
-				skill.slug,
-				skill.name,
-				skill.author,
-				"github",
-				undefined, // createdBy — automated discovery
-				"scheduled",
-			);
-			if (result.queued) {
-				newSkills++;
-				enqueued++;
-			}
+			// New skill — collect for batch insert
+			newSkillRows.push({
+				slug: skill.slug,
+				name: skill.name,
+				author: skill.author,
+				trustLevel: "unscanned" as const,
+				githubUrl: skill.url,
+			});
+			slugsNeedingQueue.add(skill.slug);
+			newSkills++;
 		} else if (existing.lastCommitSha && existing.githubUrl) {
-			// Existing skill with stored SHA — check for source changes
+			// Existing with SHA — will check for changes below
 			alreadyTracked++;
-			try {
-				const latestSha = await getLatestCommitSha(
-					OPENCLAW_OWNER,
-					OPENCLAW_REPO,
-					skill.subpath,
-				);
-
-				if (latestSha && latestSha !== existing.lastCommitSha) {
-					const result = await enqueueScan(
-						existing.id,
-						skill.url,
-						"version_changed",
-					);
-					if (result.queued) {
-						commitChanges++;
-						enqueued++;
-					}
-				}
-			} catch (err) {
-				console.error(
-					`[discover] SHA check failed for ${skill.slug}:`,
-					err instanceof Error ? err.message : err,
-				);
-			}
+			// Skip SHA check during discovery — it would add 7000+ API calls.
+			// The nightly cron + worker stale check handles commit detection.
 		} else {
 			alreadyTracked++;
-			// Skills without lastCommitSha haven't been scanned yet —
-			// they'll be picked up by findStaleSkills() in the nightly cron.
 		}
+	}
+
+	// 4. Batch-insert new skills (in chunks to avoid payload limits)
+	for (let i = 0; i < newSkillRows.length; i += INSERT_BATCH_SIZE) {
+		const batch = newSkillRows.slice(i, i + INSERT_BATCH_SIZE);
+		await db
+			.insert(skills)
+			.values(batch)
+			.onConflictDoNothing({ target: skills.slug });
+	}
+
+	// 5. Fetch IDs for newly inserted skills (one query)
+	if (slugsNeedingQueue.size > 0) {
+		const newlyInserted = await db
+			.select({ id: skills.id, slug: skills.slug })
+			.from(skills)
+			.where(
+				sql`${skills.slug} IN (${sql.join(
+					[...slugsNeedingQueue].map((s) => sql`${s}`),
+					sql`,`,
+				)})`,
+			);
+
+		// Batch-insert queue entries
+		const queueRows = newlyInserted
+			.filter((s) => !pendingSkillIds.has(s.id))
+			.map((s) => {
+				const skill = discovered.find((d) => d.slug === s.slug)!;
+				return {
+					skillId: s.id,
+					url: skill.url,
+					reason: "scheduled" as const,
+				};
+			});
+
+		for (let i = 0; i < queueRows.length; i += INSERT_BATCH_SIZE) {
+			const batch = queueRows.slice(i, i + INSERT_BATCH_SIZE);
+			await db.insert(scanQueue).values(batch);
+		}
+
+		enqueued = queueRows.length;
+	}
+
+	// 6. Queue existing skills that need re-scanning (commit changes)
+	for (const item of existingNeedingRequeue) {
+		if (pendingSkillIds.has(item.skillId)) continue;
+		await db.insert(scanQueue).values({
+			skillId: item.skillId,
+			url: item.url,
+			reason: "version_changed",
+		});
+		commitChanges++;
+		enqueued++;
 	}
 
 	return {
@@ -176,12 +230,16 @@ export async function GET(request: NextRequest) {
 		const pendingCount =
 			(queueStats.pending ?? 0) + (queueStats.processing ?? 0);
 		let workerDispatched = false;
+		let workerError: string | undefined;
 		if (pendingCount > 0) {
 			try {
 				await triggerScanWorker();
 				workerDispatched = true;
-			} catch {
+			} catch (err) {
 				workerDispatched = false;
+				workerError =
+					err instanceof Error ? err.message : String(err);
+				console.error("[discover] Worker dispatch failed:", workerError);
 			}
 		}
 
@@ -189,6 +247,7 @@ export async function GET(request: NextRequest) {
 			...result,
 			queue: queueStats,
 			workerDispatched,
+			...(workerError ? { workerError } : {}),
 		});
 	} catch (error) {
 		console.error("Discover cron error:", error);
