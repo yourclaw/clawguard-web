@@ -246,7 +246,7 @@ export default async function LeaderboardPage() {
 			<div className="grid md:grid-cols-2 gap-8 mb-10">
 				<LeaderboardTable
 					title="Most Secure"
-					subtitle="Cleanest skills with zero findings"
+					subtitle="Lowest severity and fewest findings"
 					skills={mostSecure}
 					metric="secure"
 				/>

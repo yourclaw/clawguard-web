@@ -277,7 +277,7 @@ export async function getTopStarredSkills(limit = 10): Promise<LeaderboardSkill[
 }
 
 /**
- * Most secure skills — passed scans with lowest severity scores, most recently scanned.
+ * Most secure skills — lowest severity scores and fewest findings across all scanned skills.
  */
 export async function getMostSecureSkills(limit = 10): Promise<LeaderboardSkill[]> {
 	const db = getDb();
@@ -308,8 +308,15 @@ export async function getMostSecureSkills(limit = 10): Promise<LeaderboardSkill[
 			ORDER BY scanned_at DESC NULLS LAST
 			LIMIT 1
 		) lv ON true
-		WHERE lv.scan_status = 'passed'
-		ORDER BY lv.severity_score ASC, s.stars DESC
+		WHERE lv.scan_status IN ('passed', 'warning')
+		ORDER BY
+			lv.severity_score ASC,
+			coalesce((lv.findings_count->>'critical')::int, 0) +
+				coalesce((lv.findings_count->>'high')::int, 0) +
+				coalesce((lv.findings_count->>'medium')::int, 0) +
+				coalesce((lv.findings_count->>'low')::int, 0) ASC,
+			lv.scanned_at DESC NULLS LAST,
+			s.stars DESC
 		LIMIT ${limit}
 	`);
 	return rows.map((r) => ({
