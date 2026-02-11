@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
 		"@yourclaw/clawguard-scanner",
 		"@yourclaw/clawguard-rules",
 	],
+	outputFileTracingIncludes: {
+		"/api/**": ["./node_modules/@yourclaw/clawguard-rules/src/*.yaml"],
+	},
 	turbopack: {},
 };
 
