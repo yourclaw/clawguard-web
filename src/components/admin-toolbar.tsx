@@ -13,7 +13,14 @@ export function AdminToolbar({ skillId, currentTrustLevel }: AdminToolbarProps) 
 	const [error, setError] = useState<string | null>(null);
 	const router = useRouter();
 
-	async function handleAction(action: "block" | "unblock" | "verify") {
+	async function handleAction(action: "block" | "unblock" | "verify" | "delete") {
+		if (action === "delete") {
+			const confirmed = window.confirm(
+				"Permanently delete this skill and ALL related data (scan reports, findings, comments, queue jobs)? This cannot be undone.",
+			);
+			if (!confirmed) return;
+		}
+
 		setLoading(action);
 		setError(null);
 
@@ -27,6 +34,12 @@ export function AdminToolbar({ skillId, currentTrustLevel }: AdminToolbarProps) 
 			if (!res.ok) {
 				const data = await res.json().catch(() => ({}));
 				throw new Error(data.error || `Failed (${res.status})`);
+			}
+
+			if (action === "delete") {
+				// Redirect to skills list after deletion
+				router.push("/skills");
+				return;
 			}
 
 			// Refresh the page to show updated trust level
@@ -79,6 +92,13 @@ export function AdminToolbar({ skillId, currentTrustLevel }: AdminToolbarProps) 
 							{loading === "block" ? "..." : "Block Skill"}
 						</button>
 					)}
+					<button
+						onClick={() => handleAction("delete")}
+						disabled={loading !== null}
+						className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-400 bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
+					>
+						{loading === "delete" ? "..." : "Delete"}
+					</button>
 				</div>
 			</div>
 		</div>

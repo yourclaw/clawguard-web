@@ -1,6 +1,6 @@
 import { eq, desc, and, sql } from "drizzle-orm";
 import { getDb } from "./db";
-import { skills, skillVersions, findings, scanQueue, users, comments } from "./schema";
+import { skills, skillVersions, findings, scanQueue, users, comments, securityReports, skillCves } from "./schema";
 import type { ScanReport } from "@yourclaw/clawguard-scanner";
 import { decomposeSlug } from "./slug-utils";
 
@@ -762,6 +762,38 @@ export async function updateSkillTrustLevel(
 		.limit(1);
 
 	return updated[0] ?? null;
+}
+
+/**
+ * Delete a skill and ALL related data (admin action).
+ * Deletes in FK order: findings → skillCves → skillVersions → comments → securityReports → scanQueue → skill.
+ */
+export async function deleteSkill(skillId: string) {
+	const db = getDb();
+
+	// Get the skill first to confirm it exists and return its info
+	const skill = await db.select().from(skills).where(eq(skills.id, skillId)).limit(1);
+	if (!skill[0]) return null;
+
+	// Get all version IDs for this skill (needed for findings + CVEs)
+	const versions = await db
+		.select({ id: skillVersions.id })
+		.from(skillVersions)
+		.where(eq(skillVersions.skillId, skillId));
+	const versionIds = versions.map((v) => v.id);
+
+	// Delete in FK dependency order
+	if (versionIds.length > 0) {
+		await db.delete(findings).where(sql`${findings.skillVersionId} IN (${sql.join(versionIds.map(id => sql`${id}`), sql`, `)})`);
+		await db.delete(skillCves).where(sql`${skillCves.versionId} IN (${sql.join(versionIds.map(id => sql`${id}`), sql`, `)})`);
+	}
+	await db.delete(skillVersions).where(eq(skillVersions.skillId, skillId));
+	await db.delete(comments).where(eq(comments.skillId, skillId));
+	await db.delete(securityReports).where(eq(securityReports.skillId, skillId));
+	await db.delete(scanQueue).where(eq(scanQueue.skillId, skillId));
+	await db.delete(skills).where(eq(skills.id, skillId));
+
+	return skill[0];
 }
 
 // ── Comments ──

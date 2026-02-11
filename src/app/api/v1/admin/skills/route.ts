@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { updateSkillTrustLevel, enqueueScan, getSkillBySlug } from "@/lib/queries";
+import { updateSkillTrustLevel, deleteSkill, enqueueScan, getSkillBySlug } from "@/lib/queries";
 
 /**
  * PATCH /api/v1/admin/skills — Admin action on a skill.
  *
- * Body: { skillId: string, action: "block" | "unblock" | "verify" }
+ * Body: { skillId: string, action: "block" | "unblock" | "verify" | "delete" }
  *
  * Actions:
  *   - block:   Set trust_level to "blocked"
  *   - unblock: Set trust_level to "unscanned" and queue a rescan
  *   - verify:  Set trust_level to "verified"
+ *   - delete:  Permanently remove skill and all related data
  *
  * Requires admin role.
  */
@@ -37,13 +38,31 @@ export async function PATCH(request: NextRequest) {
 			);
 		}
 
-		if (!action || !["block", "unblock", "verify"].includes(action)) {
+		if (!action || !["block", "unblock", "verify", "delete"].includes(action)) {
 			return NextResponse.json(
-				{ error: 'action must be one of: "block", "unblock", "verify"' },
+				{ error: 'action must be one of: "block", "unblock", "verify", "delete"' },
 				{ status: 400 },
 			);
 		}
 
+		// ── Delete ──
+		if (action === "delete") {
+			const deleted = await deleteSkill(skillId);
+			if (!deleted) {
+				return NextResponse.json(
+					{ error: "Skill not found" },
+					{ status: 404 },
+				);
+			}
+			return NextResponse.json({
+				id: deleted.id,
+				slug: deleted.slug,
+				action: "delete",
+				message: "Skill and all related data permanently deleted.",
+			});
+		}
+
+		// ── Block / Unblock / Verify ──
 		const trustLevelMap: Record<string, "verified" | "scanned" | "unscanned" | "blocked"> = {
 			block: "blocked",
 			unblock: "unscanned",
