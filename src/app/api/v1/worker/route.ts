@@ -6,7 +6,7 @@ import {
 	completeScanJob,
 	failScanJob,
 	findStaleSkills,
-	enqueueScan,
+	bulkEnqueueScans,
 	upsertSkillWithScanResults,
 	getQueueJob,
 } from "@/lib/queries";
@@ -216,12 +216,11 @@ export const maxDuration = 60; // Vercel Pro: allow up to 60s
 async function handleStale() {
 	const rulesInfo = getRulesInfo();
 	const stale = await findStaleSkills(rulesInfo.total);
-	let enqueued = 0;
 
-	for (const s of stale) {
-		const result = await enqueueScan(s.skillId, s.url, "stale_rules");
-		if (result.queued) enqueued++;
-	}
+	// Bulk-enqueue all stale skills in ~2 DB queries instead of 2×N
+	const enqueued = await bulkEnqueueScans(
+		stale.map((s) => ({ skillId: s.skillId, url: s.url, reason: "stale_rules" as const })),
+	);
 
 	// NOTE: Commit SHA change detection is handled by the discover cron
 	// and nightly scan cron, NOT here — checking 7,000+ skills via GitHub

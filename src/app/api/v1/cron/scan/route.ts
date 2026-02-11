@@ -3,7 +3,7 @@ import { getRulesInfo } from "@/lib/scanner-client";
 import {
 	findStaleSkills,
 	findSkillsWithChangedCommits,
-	enqueueScan,
+	bulkEnqueueScans,
 	getQueueStats,
 } from "@/lib/queries";
 import { authenticateCron } from "@/lib/security";
@@ -30,24 +30,21 @@ export const maxDuration = 60; // Vercel Pro: allow up to 60s
 async function detectAndEnqueueStale() {
 	const rulesInfo = getRulesInfo();
 	const stale = await findStaleSkills(rulesInfo.total);
-	let enqueued = 0;
 
-	for (const s of stale) {
-		const result = await enqueueScan(s.skillId, s.url, "stale_rules");
-		if (result.queued) enqueued++;
-	}
+	// Bulk-enqueue all stale skills in ~2 DB queries instead of 2×N
+	const enqueued = await bulkEnqueueScans(
+		stale.map((s) => ({ skillId: s.skillId, url: s.url, reason: "stale_rules" as const })),
+	);
 
 	// Also check for commit SHA changes on GitHub-hosted skills
 	let commitChangesFound = 0;
+	let commitEnqueued = 0;
 	try {
 		const changed = await findSkillsWithChangedCommits();
-		for (const s of changed) {
-			const result = await enqueueScan(s.skillId, s.url, "version_changed");
-			if (result.queued) {
-				enqueued++;
-				commitChangesFound++;
-			}
-		}
+		commitChangesFound = changed.length;
+		commitEnqueued = await bulkEnqueueScans(
+			changed.map((s) => ({ skillId: s.skillId, url: s.url, reason: "version_changed" as const })),
+		);
 	} catch (err) {
 		// Non-fatal — stale-rules detection still succeeded
 		console.error("[cron/scan] Commit SHA check failed:", err);
@@ -57,7 +54,7 @@ async function detectAndEnqueueStale() {
 		currentRules: rulesInfo.total,
 		staleFound: stale.length,
 		commitChangesFound,
-		enqueued,
+		enqueued: enqueued + commitEnqueued,
 	};
 }
 

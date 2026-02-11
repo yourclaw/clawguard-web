@@ -412,6 +412,48 @@ export async function enqueueScan(
 }
 
 /**
+ * Bulk-enqueue multiple skills for scanning. Much faster than calling
+ * `enqueueScan()` in a loop — does everything in 2 DB queries:
+ *   1. SELECT to find skills already pending/processing (skip them)
+ *   2. Batch INSERT for the rest
+ *
+ * Returns the number of newly enqueued skills.
+ */
+export async function bulkEnqueueScans(
+	items: Array<{ skillId: string; url: string; reason: "stale_rules" | "version_changed" | "manual" | "scheduled" }>,
+): Promise<number> {
+	if (items.length === 0) return 0;
+
+	const db = getDb();
+
+	// 1. Find all skills that already have a pending/processing job
+	const pendingJobs = await db
+		.select({ skillId: scanQueue.skillId })
+		.from(scanQueue)
+		.where(sql`${scanQueue.status} IN ('pending', 'processing')`);
+	const pendingSkillIds = new Set(pendingJobs.map((j) => j.skillId));
+
+	// 2. Filter out already-queued skills
+	const toEnqueue = items.filter((item) => !pendingSkillIds.has(item.skillId));
+	if (toEnqueue.length === 0) return 0;
+
+	// 3. Batch insert in chunks of 200
+	const BATCH_SIZE = 200;
+	for (let i = 0; i < toEnqueue.length; i += BATCH_SIZE) {
+		const batch = toEnqueue.slice(i, i + BATCH_SIZE);
+		await db.insert(scanQueue).values(
+			batch.map((item) => ({
+				skillId: item.skillId,
+				url: item.url,
+				reason: item.reason,
+			})),
+		);
+	}
+
+	return toEnqueue.length;
+}
+
+/**
  * Create a placeholder skill from a URL if it doesn't exist, then enqueue it.
  * Used by the scan page to queue new skills without running a synchronous scan.
  *
