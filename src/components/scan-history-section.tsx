@@ -147,9 +147,11 @@ export function ScanHistorySection({
 										</span>
 
 										{/* Version */}
-										<span className="font-mono text-sm font-medium text-gray-900">
-											v{v.version}
-										</span>
+										{v.version && v.version !== "unknown" && (
+											<span className="font-mono text-sm font-medium text-gray-900">
+												v{v.version}
+											</span>
+										)}
 
 										{/* Commit SHA (truncated) */}
 										{v.commitSha && (
