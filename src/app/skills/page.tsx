@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import { SkillCard } from "@/components/skill-card";
 
 interface Skill {
@@ -63,14 +64,8 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 ];
 
 export default function SkillsPage() {
-	// Read initial status filter from URL query params (for leaderboard deep links)
-	const [initialStatus] = useState<StatusFilter>(() => {
-		if (typeof window === "undefined") return "all";
-		const params = new URLSearchParams(window.location.search);
-		const s = params.get("status");
-		if (s && ["passed", "warning", "failed"].includes(s)) return s as StatusFilter;
-		return "all";
-	});
+	const searchParams = useSearchParams();
+	const router = useRouter();
 
 	const [data, setData] = useState<SkillsData | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -78,7 +73,7 @@ export default function SkillsPage() {
 	const [search, setSearch] = useState("");
 	const [searchInput, setSearchInput] = useState("");
 	const [trustFilter, setTrustFilter] = useState<TrustFilter>("all");
-	const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatus);
+	const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 	const [sort, setSort] = useState<SortOption>("latest-scanned");
 	const [page, setPage] = useState(1);
 	const [view, setView] = useState<ViewMode>("cards");
@@ -86,6 +81,16 @@ export default function SkillsPage() {
 	const [sortOpen, setSortOpen] = useState(false);
 	const sortRef = useRef<HTMLDivElement>(null);
 	const searchTimeout = useRef<NodeJS.Timeout | null>(null);
+
+	// Sync status filter from URL search params (handles leaderboard deep links + navigation)
+	useEffect(() => {
+		const s = searchParams.get("status");
+		if (s && ["passed", "warning", "failed"].includes(s)) {
+			setStatusFilter(s as StatusFilter);
+		} else {
+			setStatusFilter("all");
+		}
+	}, [searchParams]);
 
 	// Close sort dropdown on click outside
 	useEffect(() => {
@@ -129,16 +134,18 @@ export default function SkillsPage() {
 		setPage(1);
 	}, [trustFilter, statusFilter, search, sort]);
 
-	// Sync status filter to URL for shareability
-	useEffect(() => {
-		const url = new URL(window.location.href);
-		if (statusFilter !== "all") {
-			url.searchParams.set("status", statusFilter);
+	// Sync status filter to URL when user clicks a filter button
+	function handleStatusFilterChange(value: StatusFilter) {
+		setStatusFilter(value);
+		const params = new URLSearchParams(window.location.search);
+		if (value !== "all") {
+			params.set("status", value);
 		} else {
-			url.searchParams.delete("status");
+			params.delete("status");
 		}
-		window.history.replaceState({}, "", url.toString());
-	}, [statusFilter]);
+		const qs = params.toString();
+		router.replace(`/skills${qs ? `?${qs}` : ""}`, { scroll: false });
+	}
 
 	// Debounced search
 	function handleSearchInput(value: string) {
@@ -286,7 +293,7 @@ export default function SkillsPage() {
 					return (
 						<button
 							key={f.value}
-							onClick={() => setStatusFilter(f.value)}
+							onClick={() => handleStatusFilterChange(f.value)}
 							className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
 								statusFilter === f.value
 									? "bg-gray-900 text-white border-gray-900"
