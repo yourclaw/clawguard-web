@@ -9,6 +9,7 @@ import {
   UserButton,
 } from "@clerk/nextjs";
 import { ClawGuardLogo } from "@/components/logo";
+import { MobileNav } from "@/components/mobile-nav";
 import { requireAuth } from "@/lib/auth";
 import { Analytics } from "@vercel/analytics/react";
 import "./globals.css";
@@ -78,6 +79,7 @@ async function Nav() {
               </Link>
             )}
           </div>
+          <MobileNav isAdmin={!!isAdmin} />
         </div>
         <div className="flex items-center gap-3 text-sm">
           <a

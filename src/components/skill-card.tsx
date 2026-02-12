@@ -88,6 +88,7 @@ export function SkillCard({
 	onStar,
 	isStarring,
 }: SkillCardProps) {
+	const displayAuthor = author && author !== "unknown" ? author : undefined;
 	const totalFindings =
 		(findingsCount?.critical ?? 0) +
 		(findingsCount?.high ?? 0) +
@@ -130,7 +131,7 @@ export function SkillCard({
 					<span title={lastScannedAt ? new Date(lastScannedAt).toLocaleString() : undefined}>
 						{lastScannedAt ? timeAgo(lastScannedAt) : "Not scanned"}
 					</span>
-					{author && <span>{author}</span>}
+					{displayAuthor && <span>{displayAuthor}</span>}
 					{onStar && (
 						<StarButton
 							stars={stars}
@@ -183,10 +184,10 @@ export function SkillCard({
 				) : (
 					severityScore != null && <span>0 findings</span>
 				)}
-				{author && (
+				{displayAuthor && (
 					<>
 						<span className="mx-1">&middot;</span>
-						<span>{author}</span>
+						<span>{displayAuthor}</span>
 					</>
 				)}
 			</div>

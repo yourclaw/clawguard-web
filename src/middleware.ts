@@ -14,6 +14,7 @@ const isPublicRoute = createRouteMatcher([
 	// Pages — all readable without auth
 	"/",
 	"/skills(.*)",
+	"/leaderboard",
 	"/dashboard(.*)",
 	"/scan",
 

@@ -126,10 +126,13 @@ export default async function SkillDetailPage({
 					<h1 className="text-3xl font-bold text-gray-900">
 						{skill.name}
 					</h1>
+					{(skill.author && skill.author !== "unknown") || (skill.latestVersion && skill.latestVersion !== "unknown") ? (
 					<p className="text-gray-500 mt-1">
-						by {skill.author ?? "unknown"} &middot; v
-						{skill.latestVersion}
+						{skill.author && skill.author !== "unknown" && <>by {skill.author}</>}
+						{skill.author && skill.author !== "unknown" && skill.latestVersion && skill.latestVersion !== "unknown" && <> &middot; </>}
+						{skill.latestVersion && skill.latestVersion !== "unknown" && <>v{skill.latestVersion}</>}
 					</p>
+				) : null}
 					{skill.description && (
 						<p className="text-gray-600 mt-2">
 							{skill.description}

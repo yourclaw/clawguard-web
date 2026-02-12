@@ -101,7 +101,7 @@ function LeaderboardTable({
 								<div className="text-sm font-semibold text-gray-900 truncate">
 									{skill.name}
 								</div>
-								{skill.author && (
+								{skill.author && skill.author !== "unknown" && (
 									<div className="text-xs text-gray-400">
 										by {skill.author}
 									</div>
