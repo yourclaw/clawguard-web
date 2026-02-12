@@ -29,7 +29,6 @@ schema, and seeds the database with test fixtures + registry skills.
 Optional (installed automatically by `make setup-scanners`):
 - [gitleaks](https://github.com/gitleaks/gitleaks) — secret detection
 - [semgrep](https://semgrep.dev/) — SAST scanning
-- [snyk](https://snyk.io/) — SCA + code analysis (requires account)
 
 ---
 
@@ -337,7 +336,6 @@ Key variables:
 | `WORKER_API_KEY` | No | Authenticates scan workers |
 | `CRON_SECRET` | No | Vercel cron endpoint protection |
 | `ANTHROPIC_API_KEY` | No | For AI-assisted review |
-| `SNYK_TOKEN` | No | For SCA scanning |
 
 ---
 
@@ -382,14 +380,23 @@ symlinked packages). This is configured in the Makefile and `package.json`.
 
 ## Contributing
 
+See the main [CONTRIBUTING.md](https://github.com/yourclaw/clawguard/blob/main/CONTRIBUTING.md)
+for full project guidelines.
+
+To work on the web app:
+
 1. Fork the repo
 2. `make setup` to get running locally
 3. Make your changes
 4. `make build` to verify the build passes
 5. Submit a PR
 
-To add a skill to the default registry, edit `registry.yaml` and submit a PR.
-To report a malicious skill, edit `banlist.yaml` and submit a PR.
+**Other ways to contribute:**
+
+- **Add a skill to the default registry** — edit `registry.yaml` and submit a PR.
+- **Report a malicious skill** — edit `banlist.yaml` and submit a PR.
+- **Improve the UI/UX** — the dashboard, skill detail pages, and scan flow are
+  all great targets for enhancement.
 
 ---
 

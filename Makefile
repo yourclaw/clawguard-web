@@ -47,20 +47,13 @@ setup-scanners: ## Install external scanner CLI tools
 			echo "  \033[0;33m⚠\033[0m Install manually: https://semgrep.dev/docs/getting-started/"; \
 		fi; \
 	fi
-	@# snyk — SCA + code analysis (optional, requires auth)
-	@if command -v snyk >/dev/null 2>&1; then \
-		echo "  \033[0;32m✓\033[0m snyk $$(snyk --version 2>&1) (already installed)"; \
-	else \
-		echo "  \033[0;33m⚠\033[0m snyk not installed (optional — requires account)"; \
-		echo "    Install: npm install -g snyk && snyk auth"; \
-	fi
 	@echo ""
 
 setup-check: ## Check which scanner tools are available
 	@echo ""
 	@echo "\033[1;36m═══ Scanner Tool Status ═══\033[0m"
 	@echo ""
-	@for tool in gitleaks semgrep snyk npm git; do \
+	@for tool in gitleaks semgrep npm git; do \
 		if command -v $$tool >/dev/null 2>&1; then \
 			echo "  \033[0;32m✓\033[0m $$tool"; \
 		else \
