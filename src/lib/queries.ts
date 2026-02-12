@@ -66,6 +66,133 @@ export async function listSkillsWithLatestScan() {
 	return rows;
 }
 
+// ── Landing page queries (targeted, small result sets) ──
+
+type TrustLevel = "verified" | "scanned" | "unscanned" | "blocked";
+
+export async function getRecentSkills(limit = 8) {
+	const db = getDb();
+	const rows = await db.execute<{
+		id: string;
+		slug: string;
+		name: string;
+		author: string | null;
+		description: string | null;
+		trust_level: string;
+		latest_version: string | null;
+		github_url: string | null;
+		clawhub_url: string | null;
+		stars: number;
+		last_commit_sha: string | null;
+		created_by: string | null;
+		created_at: Date;
+		updated_at: Date;
+		severity_score: number | null;
+		scan_status: string | null;
+		findings_count: Record<string, number> | null;
+		scanned_at: Date | null;
+	}>(sql`
+		SELECT
+			s.*,
+			lv.severity_score,
+			lv.scan_status,
+			lv.findings_count,
+			lv.scanned_at
+		FROM skills s
+		LEFT JOIN LATERAL (
+			SELECT severity_score, scan_status, findings_count, scanned_at
+			FROM skill_versions
+			WHERE skill_id = s.id
+			ORDER BY scanned_at DESC NULLS LAST
+			LIMIT 1
+		) lv ON true
+		ORDER BY s.updated_at DESC
+		LIMIT ${limit}
+	`);
+	return rows.map((r) => ({
+		id: r.id,
+		slug: r.slug,
+		name: r.name,
+		author: r.author,
+		description: r.description,
+		trustLevel: r.trust_level as TrustLevel,
+		latestVersion: r.latest_version,
+		githubUrl: r.github_url,
+		clawhubUrl: r.clawhub_url,
+		stars: r.stars,
+		lastCommitSha: r.last_commit_sha,
+		createdBy: r.created_by,
+		createdAt: r.created_at,
+		updatedAt: r.updated_at,
+		severityScore: r.severity_score,
+		scanStatus: r.scan_status,
+		findingsCount: r.findings_count,
+		scannedAt: r.scanned_at,
+	}));
+}
+
+export async function getVerifiedSkills(limit = 4) {
+	const db = getDb();
+	const rows = await db.execute<{
+		id: string;
+		slug: string;
+		name: string;
+		author: string | null;
+		description: string | null;
+		trust_level: string;
+		latest_version: string | null;
+		github_url: string | null;
+		clawhub_url: string | null;
+		stars: number;
+		last_commit_sha: string | null;
+		created_by: string | null;
+		created_at: Date;
+		updated_at: Date;
+		severity_score: number | null;
+		scan_status: string | null;
+		findings_count: Record<string, number> | null;
+		scanned_at: Date | null;
+	}>(sql`
+		SELECT
+			s.*,
+			lv.severity_score,
+			lv.scan_status,
+			lv.findings_count,
+			lv.scanned_at
+		FROM skills s
+		LEFT JOIN LATERAL (
+			SELECT severity_score, scan_status, findings_count, scanned_at
+			FROM skill_versions
+			WHERE skill_id = s.id
+			ORDER BY scanned_at DESC NULLS LAST
+			LIMIT 1
+		) lv ON true
+		WHERE s.trust_level IN ('scanned', 'verified')
+		ORDER BY s.updated_at DESC
+		LIMIT ${limit}
+	`);
+	return rows.map((r) => ({
+		id: r.id,
+		slug: r.slug,
+		name: r.name,
+		author: r.author,
+		description: r.description,
+		trustLevel: r.trust_level as TrustLevel,
+		latestVersion: r.latest_version,
+		githubUrl: r.github_url,
+		clawhubUrl: r.clawhub_url,
+		stars: r.stars,
+		lastCommitSha: r.last_commit_sha,
+		createdBy: r.created_by,
+		createdAt: r.created_at,
+		updatedAt: r.updated_at,
+		severityScore: r.severity_score,
+		scanStatus: r.scan_status,
+		findingsCount: r.findings_count,
+		scannedAt: r.scanned_at,
+	}));
+}
+
 // ── Single skill lookup ──
 
 export async function getSkillBySlug(slug: string) {

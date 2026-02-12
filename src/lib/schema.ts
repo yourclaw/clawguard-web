@@ -7,7 +7,9 @@ import {
 	pgEnum,
 	uuid,
 	boolean,
+	index,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 export const trustLevel = pgEnum("trust_level", [
 	"verified",
@@ -75,7 +77,9 @@ export const skillVersions = pgTable("skill_versions", {
 	scanReport: jsonb("scan_report"),
 	scannedAt: timestamp("scanned_at"),
 	createdAt: timestamp("created_at").defaultNow().notNull(),
-});
+}, (table) => [
+	index("idx_sv_skill_scanned").on(table.skillId, table.scannedAt),
+]);
 
 export const findings = pgTable("findings", {
 	id: uuid("id").defaultRandom().primaryKey(),

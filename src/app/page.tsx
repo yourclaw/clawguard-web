@@ -1,16 +1,15 @@
 import Link from "next/link";
-import { listSkillsWithLatestScan } from "@/lib/queries";
+import { getRecentSkills, getVerifiedSkills } from "@/lib/queries";
 import { SkillCard } from "@/components/skill-card";
 
 // Revalidate every 60s — cached on Vercel CDN, refreshed in background
 export const revalidate = 60;
 
 export default async function Home() {
-  const allSkills = await listSkillsWithLatestScan();
-  const verifiedSkills = allSkills.filter(
-    (s) => s.trustLevel === "scanned" || s.trustLevel === "verified"
-  );
-  const recentSkills = allSkills.slice(0, 8);
+  const [recentSkills, verifiedSkills] = await Promise.all([
+    getRecentSkills(8),
+    getVerifiedSkills(4),
+  ]);
 
   return (
     <div className="max-w-6xl mx-auto px-4">
@@ -97,7 +96,7 @@ export default async function Home() {
             Scanned and passed — safe to install.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {verifiedSkills.slice(0, 4).map((skill) => (
+            {verifiedSkills.map((skill) => (
               <SkillCard
                 key={skill.slug}
                 id={skill.id}
