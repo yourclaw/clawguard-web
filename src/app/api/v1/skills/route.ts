@@ -12,6 +12,7 @@ const PAGE_SIZE = 50;
  *   page   — 1-based page number (default: 1)
  *   search — search by name, description, author, slug (case-insensitive)
  *   trust  — filter by trust level (verified|scanned|unscanned|blocked)
+ *   status — filter by scan status (passed|warning|failed)
  *   sort   — sort order (highlighted|stars|newest|severity|latest-scanned)
  */
 export async function GET(request: NextRequest) {
@@ -20,6 +21,7 @@ export async function GET(request: NextRequest) {
 		const page = Math.max(1, Number(searchParams.get("page") ?? 1));
 		const search = searchParams.get("search")?.trim().toLowerCase();
 		const trustFilter = searchParams.get("trust");
+		const statusFilter = searchParams.get("status");
 		const sortParam = searchParams.get("sort") ?? "highlighted";
 
 		const db = getDb();
@@ -29,6 +31,28 @@ export async function GET(request: NextRequest) {
 
 		if (trustFilter && ["verified", "scanned", "unscanned", "blocked"].includes(trustFilter)) {
 			conditions.push(eq(skills.trustLevel, trustFilter as "verified" | "scanned" | "unscanned" | "blocked"));
+		}
+
+		if (statusFilter && ["passed", "warning", "failed"].includes(statusFilter)) {
+			// Filter by the latest scan version's scan_status using a correlated subquery
+			// "failed" matches both "failed" and "error" statuses
+			if (statusFilter === "failed") {
+				conditions.push(sql`(
+					SELECT sv."scan_status"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
+					LIMIT 1
+				) IN ('failed', 'error')`);
+			} else {
+				conditions.push(sql`(
+					SELECT sv."scan_status"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
+					LIMIT 1
+				) = ${statusFilter}`);
+			}
 		}
 
 		if (search) {
@@ -74,6 +98,35 @@ export async function GET(request: NextRequest) {
 		const trustCountMap: Record<string, number> = {};
 		for (const row of trustCountRows) {
 			trustCountMap[row.trustLevel] = row.count;
+		}
+
+		// Count by scan status for filter badges (search-filtered but NOT status-filtered)
+		const statusCountRows = await db
+			.select({
+				scanStatus: sql<string>`(
+					SELECT sv."scan_status"
+					FROM "skill_versions" sv
+					WHERE sv."skill_id" = "skills"."id"
+					ORDER BY sv."scanned_at" DESC NULLS LAST
+					LIMIT 1
+				)`,
+				count: sql<number>`cast(count(*) as int)`,
+			})
+			.from(skills)
+			.where(searchWhereClause)
+			.groupBy(sql`(
+				SELECT sv."scan_status"
+				FROM "skill_versions" sv
+				WHERE sv."skill_id" = "skills"."id"
+				ORDER BY sv."scanned_at" DESC NULLS LAST
+				LIMIT 1
+			)`);
+
+		const statusCountMap: Record<string, number> = {};
+		for (const row of statusCountRows) {
+			if (row.scanStatus) {
+				statusCountMap[row.scanStatus] = row.count;
+			}
 		}
 
 		// Build ORDER BY
@@ -192,6 +245,7 @@ export async function GET(request: NextRequest) {
 				totalItems: total,
 			},
 			trustCounts: trustCountMap,
+			statusCounts: statusCountMap,
 		});
 	} catch (error) {
 		console.error("Skills list endpoint error:", error);

@@ -182,15 +182,16 @@ export default async function LeaderboardPage() {
 			{/* Stats row */}
 			<div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-10">
 				{[
-					{ label: "Total Skills", value: total.toLocaleString(), color: "text-gray-900" },
-					{ label: "Scanned", value: scanned.toLocaleString(), color: "text-blue-600" },
-					{ label: "Passed", value: passed.toLocaleString(), color: "text-green-600" },
-					{ label: "Warnings", value: warning.toLocaleString(), color: "text-amber-600" },
-					{ label: "Failed", value: failed.toLocaleString(), color: "text-red-600" },
+					{ label: "Total Skills", value: total.toLocaleString(), color: "text-gray-900", href: "/skills" },
+					{ label: "Scanned", value: scanned.toLocaleString(), color: "text-blue-600", href: "/skills?trust=scanned" },
+					{ label: "Passed", value: passed.toLocaleString(), color: "text-green-600", href: "/skills?status=passed" },
+					{ label: "Warnings", value: warning.toLocaleString(), color: "text-amber-600", href: "/skills?status=warning" },
+					{ label: "Failed", value: failed.toLocaleString(), color: "text-red-600", href: "/skills?status=failed" },
 				].map((s) => (
-					<div
+					<Link
 						key={s.label}
-						className="p-4 rounded-xl border border-gray-200 bg-white"
+						href={s.href}
+						className="p-4 rounded-xl border border-gray-200 bg-white hover:border-gray-300 hover:shadow-sm transition-all"
 					>
 						<div className="text-xs text-gray-500 uppercase tracking-wide">
 							{s.label}
@@ -198,7 +199,7 @@ export default async function LeaderboardPage() {
 						<div className={`text-2xl font-bold mt-0.5 ${s.color}`}>
 							{s.value}
 						</div>
-					</div>
+					</Link>
 				))}
 			</div>
 

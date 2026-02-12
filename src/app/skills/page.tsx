@@ -31,9 +31,11 @@ interface SkillsData {
 	skills: Skill[];
 	pagination: Pagination;
 	trustCounts: Record<string, number>;
+	statusCounts: Record<string, number>;
 }
 
 type TrustFilter = "all" | "verified" | "scanned" | "unscanned" | "blocked";
+type StatusFilter = "all" | "passed" | "warning" | "failed";
 type SortOption = "highlighted" | "stars" | "newest" | "severity" | "latest-scanned";
 type ViewMode = "cards" | "list";
 
@@ -45,6 +47,13 @@ const TRUST_FILTERS: { value: TrustFilter; label: string }[] = [
 	{ value: "blocked", label: "Blocked" },
 ];
 
+const STATUS_FILTERS: { value: StatusFilter; label: string; color: string }[] = [
+	{ value: "all", label: "All Statuses", color: "" },
+	{ value: "passed", label: "Passed", color: "text-green-600" },
+	{ value: "warning", label: "Warning", color: "text-amber-600" },
+	{ value: "failed", label: "Failed", color: "text-red-600" },
+];
+
 const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 	{ value: "highlighted", label: "Highlighted" },
 	{ value: "stars", label: "Most Starred" },
@@ -54,12 +63,22 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 ];
 
 export default function SkillsPage() {
+	// Read initial status filter from URL query params (for leaderboard deep links)
+	const [initialStatus] = useState<StatusFilter>(() => {
+		if (typeof window === "undefined") return "all";
+		const params = new URLSearchParams(window.location.search);
+		const s = params.get("status");
+		if (s && ["passed", "warning", "failed"].includes(s)) return s as StatusFilter;
+		return "all";
+	});
+
 	const [data, setData] = useState<SkillsData | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const [searchInput, setSearchInput] = useState("");
 	const [trustFilter, setTrustFilter] = useState<TrustFilter>("all");
+	const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialStatus);
 	const [sort, setSort] = useState<SortOption>("latest-scanned");
 	const [page, setPage] = useState(1);
 	const [view, setView] = useState<ViewMode>("cards");
@@ -85,6 +104,7 @@ export default function SkillsPage() {
 			params.set("page", String(page));
 			params.set("sort", sort);
 			if (trustFilter !== "all") params.set("trust", trustFilter);
+			if (statusFilter !== "all") params.set("status", statusFilter);
 			if (search) params.set("search", search);
 
 			const res = await fetch(`/api/v1/skills?${params}`);
@@ -97,7 +117,7 @@ export default function SkillsPage() {
 		} finally {
 			setLoading(false);
 		}
-	}, [page, sort, trustFilter, search]);
+	}, [page, sort, trustFilter, statusFilter, search]);
 
 	useEffect(() => {
 		setLoading(true);
@@ -107,7 +127,18 @@ export default function SkillsPage() {
 	// Reset to page 1 when filter, search, or sort changes
 	useEffect(() => {
 		setPage(1);
-	}, [trustFilter, search, sort]);
+	}, [trustFilter, statusFilter, search, sort]);
+
+	// Sync status filter to URL for shareability
+	useEffect(() => {
+		const url = new URL(window.location.href);
+		if (statusFilter !== "all") {
+			url.searchParams.set("status", statusFilter);
+		} else {
+			url.searchParams.delete("status");
+		}
+		window.history.replaceState({}, "", url.toString());
+	}, [statusFilter]);
 
 	// Debounced search
 	function handleSearchInput(value: string) {
@@ -170,6 +201,7 @@ export default function SkillsPage() {
 
 	const pagination = data?.pagination;
 	const trustCounts = data?.trustCounts ?? {};
+	const statusCounts = data?.statusCounts ?? {};
 	const skills = data?.skills ?? [];
 
 	return (
@@ -224,7 +256,7 @@ export default function SkillsPage() {
 			</div>
 
 			{/* Filters */}
-			<div className="flex flex-wrap gap-2 mb-6">
+			<div className="flex flex-wrap gap-2 mb-4">
 				{TRUST_FILTERS.map((f) => (
 					<button
 						key={f.value}
@@ -243,6 +275,40 @@ export default function SkillsPage() {
 						)}
 					</button>
 				))}
+			</div>
+
+			{/* Scan status filters */}
+			<div className="flex flex-wrap gap-2 mb-6">
+				{STATUS_FILTERS.map((f) => {
+					const count = f.value === "failed"
+						? (statusCounts.failed ?? 0) + (statusCounts.error ?? 0)
+						: statusCounts[f.value] ?? 0;
+					return (
+						<button
+							key={f.value}
+							onClick={() => setStatusFilter(f.value)}
+							className={`text-xs px-3 py-1.5 rounded-full border transition-colors ${
+								statusFilter === f.value
+									? "bg-gray-900 text-white border-gray-900"
+									: "bg-white text-gray-600 border-gray-200 hover:border-gray-300"
+							}`}
+						>
+							{f.value !== "all" && statusFilter !== f.value && (
+								<span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 ${
+									f.value === "passed" ? "bg-green-500" :
+									f.value === "warning" ? "bg-amber-500" :
+									"bg-red-500"
+								}`} />
+							)}
+							{f.label}
+							{f.value !== "all" && (
+								<span className="ml-1 opacity-70">
+									{count.toLocaleString()}
+								</span>
+							)}
+						</button>
+					);
+				})}
 			</div>
 
 			{/* Sort + View toggle */}
