@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { SkillCard } from "@/components/skill-card";
 
@@ -64,6 +64,14 @@ const SORT_OPTIONS: { value: SortOption; label: string }[] = [
 ];
 
 export default function SkillsPage() {
+	return (
+		<Suspense fallback={<div className="max-w-6xl mx-auto px-4 py-12 text-center text-gray-400">Loading...</div>}>
+			<SkillsPageContent />
+		</Suspense>
+	);
+}
+
+function SkillsPageContent() {
 	const searchParams = useSearchParams();
 	const router = useRouter();
 
